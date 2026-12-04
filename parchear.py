@@ -132,6 +132,74 @@ def load_worldmaps(path):
     return out
 
 
+# ---------------------------------------------------------------- coordenadas y configuracion
+STYLE_KEYS = ("forma", "color", "texto", "tamano", "imagen")
+
+
+def cell_center_px(wm, x, y):
+    """Centro de la casilla [x,y] en pixeles del mapamundi a zoom 1."""
+    return (wm["origineX"] + (x + 0.5) * wm["mapWidth"],
+            wm["origineY"] + (y + 0.5) * wm["mapHeight"])
+
+
+def pixel_to_cell(wm, px, py):
+    return (math.floor((px - wm["origineX"]) / wm["mapWidth"]),
+            math.floor((py - wm["origineY"]) / wm["mapHeight"]))
+
+
+def resolve_style(cfg, icon):
+    """Estilo final de un icono: el de su tipo, con lo que el propio icono sobrescriba.
+    None si el icono apunta a un tipo que ya no existe."""
+    style = {}
+    if "tipo" in icon:
+        tipo = cfg.get("tipos", {}).get(icon["tipo"])
+        if tipo is None:
+            return None
+        style.update(tipo)
+    style.update({k: v for k, v in icon.items() if k in STYLE_KEYS})
+    return style
+
+
+def migrate_config(cfg):
+    """Convierte iconos con estilo propio en tipos. Devuelve True si cambio algo."""
+    changed = False
+    if "tipos" not in cfg:
+        cfg["tipos"] = {}
+        changed = True
+    tipos = cfg["tipos"]
+    for icon in cfg.get("iconos", []):
+        if "mapa" not in icon:
+            icon["mapa"] = 1
+            changed = True
+        style = {k: icon.pop(k) for k in STYLE_KEYS if k in icon}
+        nota = icon.pop("nota", None)
+        if "tipo" in icon or not (style or nota):
+            changed = changed or bool(style or nota)
+            continue
+        tid = next((k for k, t in tipos.items()
+                    if {kk: vv for kk, vv in t.items() if kk != "nombre"} == style), None)
+        if tid is None:
+            n = 1
+            while f"t{n}" in tipos:
+                n += 1
+            tid = f"t{n}"
+            tipos[tid] = {"nombre": nota or f"Tipo {n}", **style}
+        icon["tipo"] = tid
+        changed = True
+    return changed
+
+
+def load_config():
+    return json.load(open(CONFIG, encoding="utf-8"))
+
+
+def save_config(cfg):
+    tmp = CONFIG + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CONFIG)
+
+
 # ---------------------------------------------------------------- iconos
 def font(size):
     for name in ("arialbd.ttf", "seguisb.ttf", "arial.ttf"):
@@ -156,8 +224,11 @@ def render_icon(icon, size):
     if icon.get("imagen"):
         p = icon["imagen"]
         if not os.path.isabs(p):
-            p = os.path.join(HERE, p)
-        im = Image.open(p).convert("RGBA")
+            p = os.path.join(HERE, "imagenes", p)
+        try:
+            im = Image.open(p).convert("RGBA")
+        except OSError:
+            return None
         im.thumbnail((size, size), Image.LANCZOS)
         canvas = Image.new("RGBA", (size, size))
         canvas.paste(im, ((size - im.width) // 2, (size - im.height) // 2), im)
@@ -204,51 +275,64 @@ def render_icon(icon, size):
 
 
 # ---------------------------------------------------------------- principal
-def main():
-    preview = "--vista-previa" in sys.argv
-    cfg = json.load(open(CONFIG, encoding="utf-8"))
+class Aborto(Exception):
+    """Error con mensaje para el usuario; no se ha escrito nada en el juego."""
+
+
+def ensure_backup(cfg, log=print):
+    """Copia los originales a copia_original/ (o la renueva si el juego se actualizo).
+    Devuelve el estado (estado.json)."""
     paths = game_paths(cfg)
     state = load_state()
-
-    if not preview and dofus_running():
-        sys.exit("Dofus esta abierto. Cierra todas las ventanas del juego y vuelve a ejecutar.")
-
-    # --- copia de seguridad de los originales (o refresco si el juego se ha actualizado)
     os.makedirs(BACKUP, exist_ok=True)
     b_bundle = os.path.join(BACKUP, "worldmap_assets_.bundle")
     b_catalog = os.path.join(BACKUP, "catalog_1.0.bin")
     cur_bundle_sha = sha256(paths["bundle"])
     have_backup = os.path.exists(b_bundle) and os.path.exists(b_catalog)
-    if not have_backup or (cur_bundle_sha != state.get("parcheado_sha") and cur_bundle_sha != state.get("original_sha")):
+    if not have_backup or cur_bundle_sha not in (state.get("parcheado_sha"), state.get("original_sha")):
         cat = open(paths["catalog"], "rb").read()
         size = os.path.getsize(paths["bundle"])
         crc = struct.unpack_from("<I", cat, catalog_bundle_crc_offset(cat, size))[0]
         if crc == 0:
-            sys.exit("Los archivos del juego no parecen originales (CRC a 0) y no hay copia. "
-                     "Repara el juego desde el launcher y vuelve a ejecutar.")
-        print("Guardando copia de los archivos originales..." if not have_backup
-              else "El juego se ha actualizado: renuevo la copia de los originales...")
+            raise Aborto("Los archivos del juego no parecen originales (CRC a 0) y no hay copia. "
+                         "Repara el juego desde el launcher y vuelve a intentarlo.")
+        log("Guardando copia de los archivos originales..." if not have_backup
+            else "El juego se ha actualizado: renuevo la copia de los originales...")
         shutil.copy2(paths["bundle"], b_bundle)
         shutil.copy2(paths["catalog"], b_catalog)
         state = {"original_sha": cur_bundle_sha}
         json.dump(state, open(STATE, "w"), indent=2)
+    return state
 
-    orig_cat = open(b_catalog, "rb").read()
-    orig_size = os.path.getsize(b_bundle)
-    crc_off = catalog_bundle_crc_offset(orig_cat, orig_size)
 
-    print("Leyendo catalogo y datos de mapas...")
+def fmt_zoom(z):
+    return f"{z:.2f}".rstrip("0").rstrip(".")
+
+
+def _run(preview, log):
+    cfg = load_config()
+    if migrate_config(cfg):
+        save_config(cfg)
+    paths = game_paths(cfg)
+    if not preview and dofus_running():
+        raise Aborto("Dofus esta abierto. Cierra todas las ventanas del juego y vuelve a intentarlo.")
+
+    state = ensure_backup(cfg, log)
+    b_bundle = os.path.join(BACKUP, "worldmap_assets_.bundle")
+    orig_cat = open(os.path.join(BACKUP, "catalog_1.0.bin"), "rb").read()
+    crc_off = catalog_bundle_crc_offset(orig_cat, os.path.getsize(b_bundle))
+
+    log("Leyendo catalogo y datos de mapas...")
     index = build_index(orig_cat)
     worldmaps = load_worldmaps(paths["worldmaps_data"])
 
-    print("Abriendo bundle del mapamundi (tarda un poco)...")
+    log("Abriendo bundle del mapamundi (tarda un poco)...")
     env = UnityPy.load(b_bundle)
     tex_by_path = {}
     for guid, obj in env.container.items():
         p = index.get(guid)
         if p and obj.type.name == "Texture2D":
             tex_by_path[p] = obj
-    print(f"  {len(tex_by_path)} teselas localizadas")
 
     res_name = next(n for n in env.file.files if n.endswith(".resS"))
     cab_name = next(n for n in env.file.files if not n.endswith(".resS"))
@@ -267,31 +351,31 @@ def main():
             tiles[path] = [t, img]
         return tiles[path][1]
 
-    def fmt_zoom(z):
-        s = f"{z:.2f}".rstrip("0").rstrip(".")
-        return s
-
+    applied = 0
     for icon in cfg["iconos"]:
+        style = resolve_style(cfg, icon)
         wm_id = int(icon.get("mapa", 1))
-        wm = worldmaps[wm_id]
-        size = int(icon.get("tamano", default_size))
-        art = render_icon(icon, size)
-        # centro de la casilla [x,y] en pixeles a zoom 1
-        X = wm["origineX"] + (icon["x"] + 0.5) * wm["mapWidth"]
-        Y = wm["origineY"] + (icon["y"] + 0.5) * wm["mapHeight"]
+        wm = worldmaps.get(wm_id)
+        if style is None or wm is None:
+            log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (tipo o mapa inexistente)")
+            continue
+        size = int(style.get("tamano") or default_size)
+        art = render_icon(style, size)
+        if art is None:
+            log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (no encuentro la imagen {style.get('imagen')})")
+            continue
+        X, Y = cell_center_px(wm, icon["x"], icon["y"])
         for z in wm["zoom"]:
             zs = fmt_zoom(z)
             cols = math.ceil(round(wm["totalWidth"] * z) / TILE)
-            cx, cy = X * z, Y * z
-            x0, y0 = int(round(cx - size / 2)), int(round(cy - size / 2))
+            x0, y0 = int(round(X * z - size / 2)), int(round(Y * z - size / 2))
             for row in range(max(0, y0 // TILE), (y0 + size) // TILE + 1):
                 for col in range(max(0, x0 // TILE), min(cols - 1, (x0 + size) // TILE) + 1):
                     path = f"worldmaps/{wm_id}/{zs}/{row * cols + col + 1}.jpg"
-                    if path not in tex_by_path:
-                        continue
-                    img = get_tile(path)
-                    img.paste(art, (x0 - col * TILE, y0 - row * TILE), art)
-        print(f"  icono [{icon['x']},{icon['y']}] mapa {wm_id} -> {icon.get('nota', '')}")
+                    if path in tex_by_path:
+                        get_tile(path).paste(art, (x0 - col * TILE, y0 - row * TILE), art)
+        applied += 1
+    log(f"  {applied} iconos dibujados en {len(tiles)} teselas")
 
     if preview:
         os.makedirs(PREVIEW, exist_ok=True)
@@ -300,31 +384,32 @@ def main():
         for path, (t, img) in tiles.items():
             name = path.replace("worldmaps/", "mapa").replace("/", "_").replace(".jpg", ".png")
             img.save(os.path.join(PREVIEW, name))
-        print(f"Vista previa guardada en {PREVIEW} ({len(tiles)} teselas). El juego no se ha tocado.")
+        log(f"Vista previa guardada en {PREVIEW}. El juego no se ha tocado.")
         return
 
-    print(f"Recodificando {len(tiles)} teselas en BC7...")
+    log(f"Recodificando {len(tiles)} teselas en BC7...")
     for path, (t, img) in tiles.items():
         sd = t.m_StreamData
         enc = etcpak.compress_bc7(img.transpose(Image.FLIP_TOP_BOTTOM).tobytes(), t.m_Width, t.m_Height, None)
         if len(enc) != sd.size:
-            sys.exit(f"Tamano BC7 inesperado en {path}: {len(enc)} != {sd.size}")
+            raise Aborto(f"Tamano BC7 inesperado en {path}: {len(enc)} != {sd.size}")
         res_data[sd.offset: sd.offset + sd.size] = enc
 
     # el archivo serializado (CAB) se conserva byte a byte; solo cambian los pixeles del .resS
     cab_obj = env.file.files[cab_name]
-    cab_raw = bytes(cab_obj.reader.bytes) if hasattr(cab_obj, "reader") else None
     new_res = EndianBinaryReader(bytes(res_data))
     new_res.flags = res_reader.flags
     env.file.files[res_name] = new_res
-    if cab_raw is not None:
-        new_cab = EndianBinaryReader(cab_raw)
+    if hasattr(cab_obj, "reader"):
+        new_cab = EndianBinaryReader(bytes(cab_obj.reader.bytes))
         new_cab.flags = cab_obj.flags
         env.file.files[cab_name] = new_cab
 
-    print("Empaquetando bundle (LZ4)...")
+    log("Empaquetando bundle (LZ4)...")
     out = env.file.save(packer="lz4")
 
+    if dofus_running():  # por si se abrio mientras trabajabamos
+        raise Aborto("Dofus se ha abierto durante el proceso. Cierralo y vuelve a intentarlo.")
     tmp = paths["bundle"] + ".tmp"
     with open(tmp, "wb") as f:
         f.write(out)
@@ -338,7 +423,31 @@ def main():
 
     state["parcheado_sha"] = hashlib.sha256(out).hexdigest()
     json.dump(state, open(STATE, "w"), indent=2)
-    print(f"Listo: {len(cfg['iconos'])} iconos aplicados. Abre Dofus para verlos.")
+    log(f"Listo: {applied} iconos aplicados. Abre Dofus para verlos.")
+
+
+def aplicar(log=print):
+    """Parchea el juego con los iconos de iconos.json. Devuelve True si termino bien."""
+    try:
+        _run(False, log)
+        return True
+    except Aborto as e:
+        log(str(e))
+        return False
+
+
+def vista_previa(log=print):
+    try:
+        _run(True, log)
+        return True
+    except Aborto as e:
+        log(str(e))
+        return False
+
+
+def main():
+    ok = vista_previa() if "--vista-previa" in sys.argv else aplicar()
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":
