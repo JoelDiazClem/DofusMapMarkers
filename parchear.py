@@ -190,7 +190,7 @@ def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print, capas=None, ga
         if C.resolve_style(cfg, icon) is None or icon.get("mapa", 1) not in worldmaps:
             log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (su tipo o su mapa ya no existen)")
     tiles, arts, warned = {}, {}, set()
-    applied = 0
+    applied = layered = crowded = 0
     base = cfg["tamano_por_defecto"]
     for wm_id in sorted(zooms):
         wm = worldmaps.get(wm_id)
@@ -198,6 +198,7 @@ def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print, capas=None, ga
             continue
         for (x, y), entries in C.cell_entries(cfg, capas, wm_id).items():
             slots = C.grid_slots(len(entries), base, entries[0]["tamano"])
+            crowded += len(entries) > len(slots)
             cx, cy = C.cell_center_px(wm, x, y)
             for entry, (dx, dy, size) in zip(entries, slots):
                 key = (json.dumps(entry["estilo"], sort_keys=True), size, entry["bajo_tierra"])
@@ -220,9 +221,27 @@ def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print, capas=None, ga
                             if path not in tiles:
                                 tiles[path] = bundle.decode(path)
                             tiles[path][1].paste(art, pos, art)
-                applied += 1
-    log(f"  {applied} iconos dibujados en {len(tiles)} teselas")
+                if entry["clave"]:
+                    layered += 1
+                else:
+                    applied += 1
+    if crowded:
+        log(f"  Aviso: {crowded} casillas tienen más de 9 iconos; solo se ven los 9 primeros")
+    log(f"  {applied} iconos propios y {layered} de capas dibujados en {len(tiles)} teselas")
     return tiles, applied
+
+
+def load_layers(root, cfg, log=print):
+    """Datos de las capas activas, o None. Si no se pueden preparar, se avisa y se sigue sin ellas."""
+    if not cfg.get("capas"):
+        return None
+    try:
+        import capas   # lee los datos del juego; solo hace falta con capas activas
+        return capas.ensure_capas(root, log)
+    except Exception as e:  # un cambio de formato del juego no debe impedir pintar los iconos propios
+        detalle = C.mensaje_oserror(e) if isinstance(e, OSError) else f"{type(e).__name__}: {e}"
+        log(f"  Aviso: no puedo preparar las capas ({detalle}); se aplican solo los iconos propios.")
+        return None
 
 
 def write_preview(root, tiles, log=print):
@@ -271,10 +290,7 @@ def ejecutar(root=C.HERE, preview=False, log=print, config_lock=None):
         b_bundle = os.path.join(pp["backup"], C.BUNDLE_NAME)
         orig_cat = C.read_bytes(os.path.join(pp["backup"], C.CATALOG_NAME))
 
-        capas = None
-        if cfg["capas"]:
-            import capas as capas_mod   # lee los datos del juego; solo hace falta con capas activas
-            capas = capas_mod.ensure_capas(root, log)
+        capas = load_layers(root, cfg, log)
         log("Leyendo catálogo y datos de mapas...")
         index = build_index(orig_cat)
         worldmaps = load_worldmaps(game["worldmaps_data"])
@@ -286,7 +302,7 @@ def ejecutar(root=C.HERE, preview=False, log=print, config_lock=None):
                 write_preview(root, tiles, log)
                 return True
             write_game(root, game, bundle, tiles, orig_cat, os.path.getsize(b_bundle), state, log)
-        log(f"Listo: {applied} iconos aplicados. Abre Dofus para verlos.")
+        log(f"Listo: {applied} iconos propios aplicados{' y las capas activas' if capas else ''}. Abre Dofus para verlos.")
         return True
     except (C.Aborto, ValueError) as e:
         log(str(e))

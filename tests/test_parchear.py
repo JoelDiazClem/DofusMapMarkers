@@ -106,7 +106,8 @@ def test_draw_icons_with_layers(tmp_path):
     tiles, applied = P.draw_icons(cfg, WM, {1: ["1"]}, bundle, str(tmp_path), lines.append, capas, str(game))
     assert set(tiles) == {"worldmaps/1/1/37.jpg"}
     assert tiles["worldmaps/1/1/37.jpg"][1].getpixel((718, 1002))[:3] == (0, 255, 0)
-    assert applied == 1
+    assert applied == 0     # solo cuenta los iconos propios
+    assert "  0 iconos propios y 1 de capas dibujados en 1 teselas" in lines
     assert [l for l in lines if "omitido" in l] == ["  Aviso: «Sin icono» omitido (no encuentro su icono)"]
 
 
@@ -121,3 +122,21 @@ def test_draw_icons_marks_underground(tmp_path):
     img = tiles["worldmaps/1/1/37.jpg"][1]
     assert img.getpixel((718 - 6, 1002 - 6))[:3] == (0, 255, 0)
     assert img.getpixel((718 + 7, 1002 + 7))[:3] == C.UNDERGROUND_FILL[:3]
+
+
+def test_draw_icons_warns_when_a_cell_has_more_than_nine(tmp_path):
+    tipos = {f"t{i}": {"nombre": str(i), "forma": "circulo", "color": "#ff0000"} for i in range(11)}
+    cfg = _cfg(tipos=tipos, iconos=[{"x": 5, "y": -18, "mapa": 1, "tipo": t} for t in tipos])
+    lines = []
+    _, applied = P.draw_icons(cfg, WM, {1: ["1"]}, FakeBundle(["worldmaps/1/1/37.jpg"]), str(tmp_path), lines.append)
+    assert applied == 9
+    assert any("más de 9" in l for l in lines)
+
+
+def test_load_layers_failure_keeps_own_icons(tmp_path, monkeypatch):
+    import capas
+    monkeypatch.setattr(capas, "ensure_capas", lambda root, log: (_ for _ in ()).throw(KeyError("subAreaId")))
+    lines = []
+    assert P.load_layers(str(tmp_path), {"capas": ["pesca"]}, lines.append) is None
+    assert any("capas" in l and "propios" in l for l in lines)
+    assert P.load_layers(str(tmp_path), {"capas": []}, lines.append) is None

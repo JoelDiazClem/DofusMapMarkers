@@ -46,7 +46,7 @@ def build():
     items = {303: {"nameId": 10, "iconId": 77}, 400: {"nameId": 11, "iconId": 78}}
     job_of = {303: 2, 400: 36}
     hints = [{"categoryId": 4, "nameId": 21, "x": -25, "y": 36, "worldMapId": 1}]
-    cats = [{"id": 4, "nameId": 20}]
+    cats = [{"id": 4, "nameId": 20}, {"id": 5, "nameId": 20}]
     return capas.construir(maps_info, interactives, assign, {30}, jobs, items, job_of, hints, cats, TEXTS.get)
 
 
@@ -84,3 +84,34 @@ def test_ensure_capas_regenerates_only_when_signature_changes(tmp_path, monkeypa
     (tmp_path / "cache" / "capas.json").write_text("{roto")
     capas.ensure_capas(root, lambda s: None)
     assert len(calls) == 3
+
+
+def test_ensure_capas_regenerates_when_not_an_object_or_icons_missing(tmp_path, monkeypatch):
+    root, calls = _root(tmp_path), []
+    monkeypatch.setattr(capas, "firma", lambda content: {"x": 1})
+    def gen(root, content, log):
+        calls.append(1)
+        os.makedirs(os.path.join(root, "cache", "iconos_juego"), exist_ok=True)
+        open(os.path.join(root, "cache", "iconos_juego", "9.png"), "wb").close()
+        return {"recursos": {"1": {"icono": "iconos_juego/9.png"}}}
+    monkeypatch.setattr(capas, "_generar", gen)
+    capas.ensure_capas(root, lambda s: None)
+    capas.ensure_capas(root, lambda s: None)
+    assert len(calls) == 1
+    os.remove(tmp_path / "cache" / "iconos_juego" / "9.png")
+    capas.ensure_capas(root, lambda s: None)
+    assert len(calls) == 2
+    (tmp_path / "cache" / "capas.json").write_text("null")
+    capas.ensure_capas(root, lambda s: None)
+    assert len(calls) == 3
+
+
+def test_firma_includes_texts(tmp_path):
+    for folder in capas.HASHED:
+        os.makedirs(tmp_path / folder, exist_ok=True)
+        (tmp_path / folder / "catalog_1.0.hash").write_text("h")
+    (tmp_path / "I18n").mkdir()
+    (tmp_path / "I18n" / "es.bin").write_bytes(b"uno")
+    a = capas.firma(str(tmp_path))
+    (tmp_path / "I18n" / "es.bin").write_bytes(b"dos")
+    assert capas.firma(str(tmp_path)) != a

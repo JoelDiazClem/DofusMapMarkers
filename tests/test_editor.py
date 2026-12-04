@@ -295,3 +295,17 @@ def test_put_keeps_layers(server):
     st, _, _ = req(url + "/api/datos", "PUT", cfg)
     saved = json.loads((root / "iconos.json").read_text(encoding="utf-8"))
     assert st == 200 and saved["capas"] == ["pesca", "recurso:303"] and saved["capas_ocultas"] == ["recurso:650"]
+
+
+def test_capas_while_preparing_or_failed(server):
+    url, root = server
+    srv_state = editor.CAPAS_ESTADO
+    srv_state.update(preparando=True, error=None)
+    try:
+        st, _, body = req(url + "/api/capas")
+        assert st == 503 and json.loads(body)["preparando"] is True
+        srv_state.update(preparando=False, error="No puedo leer los mapas")
+        st, _, body = req(url + "/api/capas")
+        assert st == 503 and json.loads(body)["error"] == "No puedo leer los mapas"
+    finally:
+        srv_state.update(preparando=False, error=None)

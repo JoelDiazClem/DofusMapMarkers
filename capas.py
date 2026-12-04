@@ -1,5 +1,6 @@
 """Genera cache/capas.json (posiciones de recursos, pesca y marcadores del mapamundi) y cache/iconos_juego/
 desde el juego instalado. Se regenera solo cuando cambian los catalogos del juego (ver docs/diseno-capas.md)."""
+import hashlib
 import os
 from collections import Counter, defaultdict
 
@@ -16,11 +17,13 @@ def _paths(root):
 
 
 def firma(content):
-    """Contenido de los catalog_1.0.hash de las carpetas que se leen, mas la version de formato."""
+    """Contenido de los catalog_1.0.hash de las carpetas que se leen, hash de los textos y version de formato."""
     sig = {"formato": FORMATO}
     for folder in HASHED:
         with open(os.path.join(content, *folder.split("/"), "catalog_1.0.hash"), encoding="utf-8") as f:
             sig[folder] = f.read().strip()
+    with open(os.path.join(content, "I18n", "es.bin"), "rb") as f:   # los textos no tienen catalogo
+        sig["I18n/es.bin"] = hashlib.sha1(f.read()).hexdigest()
     return sig
 
 
@@ -73,7 +76,7 @@ def construir(maps_info, interactives, assign, zone_gfx, jobs, items, job_of, hi
         markers[h["categoryId"]][str(h["worldMapId"])].append([h["x"], h["y"], text(h["nameId"]) or ""])
     categorias = [{"id": c["id"], "nombre": text(c["nameId"]) or str(c["id"]),
                    "marcadores": {wm: pts for wm, pts in markers[c["id"]].items()}}
-                  for c in sorted(hint_cats, key=lambda c: c["id"])]
+                  for c in sorted(hint_cats, key=lambda c: c["id"]) if markers.get(c["id"])]
     return {"oficios": oficios, "recursos": recursos,
             "pesca": {"nombre": "Zona de pesca", "posiciones": _positions(zone_points)},
             "categorias": categorias}
@@ -114,14 +117,16 @@ def _generar(root, content, log):
 def ensure_capas(root=C.HERE, log=print):
     """capas.json al dia: lo regenera si falta, no se puede leer o el juego ha cambiado."""
     import juego
-    path, _ = _paths(root)
+    path, icons_dir = _paths(root)
     content = juego.content_dir(C.load_config(root))
     sig = firma(content)
     try:
         data = C.read_json(path)
-        if data.get("firma") == sig:
+        icons_ok = all(os.path.exists(os.path.join(icons_dir, os.path.basename(r["icono"])))
+                       for r in data["recursos"].values())
+        if data.get("firma") == sig and icons_ok:
             return data
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     data = _generar(root, content, log)
     data["firma"] = sig
@@ -133,6 +138,6 @@ def ensure_capas(root=C.HERE, log=print):
 if __name__ == "__main__":
     try:
         ensure_capas()
-    except (ValueError, OSError) as e:
-        print(C.mensaje_oserror(e) if isinstance(e, OSError) else e)
+    except Exception as e:  # mensaje legible en vez de una traza
+        print("No puedo preparar las capas:", C.mensaje_oserror(e) if isinstance(e, OSError) else f"{type(e).__name__}: {e}")
         raise SystemExit(1)

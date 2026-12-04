@@ -13,6 +13,7 @@ from PIL import Image
 import comun as C
 
 PORT = 8765
+CAPAS_ESTADO = {"preparando": False, "error": None}   # lo actualiza el hilo que prepara las capas al arrancar
 TYPES = {".html": "text/html; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png"}
 
 
@@ -66,6 +67,11 @@ def make_server(root, port):
             self._send(200, C.read_bytes(full), TYPES.get(ext, "application/octet-stream"), cache)
 
         def _capas(self):
+            if CAPAS_ESTADO["preparando"]:
+                return self._send(503, {"preparando": True,
+                                        "error": "Preparando las capas de recursos (la primera vez tarda unos minutos)…"})
+            if CAPAS_ESTADO["error"]:
+                return self._send(503, {"error": CAPAS_ESTADO["error"]})
             try:
                 capas = C.read_json(os.path.join(pp["cache"], "capas.json"))
                 keys = ([f"recurso:{r}" for r in capas["recursos"]] + ["pesca"]
@@ -181,6 +187,18 @@ def make_server(root, port):
     return Server(("127.0.0.1", port), Handler)
 
 
+def _prepare_layers(root):
+    try:
+        import capas
+        capas.ensure_capas(root)
+    except Exception as e:  # sin capas el editor sigue sirviendo para los iconos propios
+        msg = C.mensaje_oserror(e) if isinstance(e, OSError) else f"{type(e).__name__}: {e}"
+        CAPAS_ESTADO["error"] = f"No puedo preparar las capas de recursos ({msg})."
+        print(CAPAS_ESTADO["error"])
+    finally:
+        CAPAS_ESTADO["preparando"] = False
+
+
 def main(root=C.HERE):
     url = f"http://127.0.0.1:{PORT}"
     try:
@@ -196,11 +214,9 @@ def main(root=C.HERE):
         print("No puedo preparar el mapa:", C.mensaje_oserror(e) if isinstance(e, OSError) else e)
         input("Pulsa Intro para cerrar.")
         return
-    try:
-        import capas
-        capas.ensure_capas(root)
-    except Exception as e:  # sin capas el editor sigue sirviendo para los iconos propios
-        print("No puedo preparar las capas de recursos:", C.mensaje_oserror(e) if isinstance(e, OSError) else e)
+    # las capas se preparan con el editor ya en marcha: la primera vez tardan minutos
+    CAPAS_ESTADO["preparando"] = True
+    threading.Thread(target=_prepare_layers, args=(root,), daemon=True).start()
     print(f"Editor en {url}  (cierra esta ventana para salir)")
     webbrowser.open(url)
     try:

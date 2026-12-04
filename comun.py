@@ -20,7 +20,7 @@ MIN_SIZE, MAX_SIZE = 8, 128
 STYLE_KEYS = ("forma", "color", "texto", "tamano", "imagen")
 DEFAULT_STYLE = {"forma": "circulo", "color": "#e8302a"}
 GRID_MAX = 9
-# un color por categoria de marcador del mapamundi, en el orden de capas.json
+# un color por categoria de marcador del mapamundi, segun su id (estable aunque el juego anada categorias)
 CATEGORY_COLORS = ["#e8302a", "#3a8ee8", "#f2c230", "#2fae5a", "#9b59d0", "#f08a24",
                    "#1fb5b0", "#e04f9a", "#8c6a3f", "#7f8c8d", "#b8d335", "#3d4fd6"]
 PESCA_STYLE = {"forma": "rombo", "color": "#2f7fd6", "texto": "P"}
@@ -350,9 +350,9 @@ def layer_style(key, capas):
     if kind == "pesca" and not ident and capas.get("pesca"):
         return dict(PESCA_STYLE)
     if kind == "categoria":
-        for pos, cat in enumerate(capas.get("categorias", [])):
+        for cat in capas.get("categorias", []):
             if str(cat["id"]) == ident:
-                return {"forma": "circulo", "color": CATEGORY_COLORS[pos % len(CATEGORY_COLORS)],
+                return {"forma": "circulo", "color": CATEGORY_COLORS[(cat["id"] - 1) % len(CATEGORY_COLORS)],
                         "texto": (cat["nombre"][:1] or "?").upper()}
     return None
 
@@ -368,7 +368,7 @@ def _layer_points(key, capas, wm_id):
         return [(p[0], p[1], len(p) > 2 and p[2] == 1, capas["pesca"]["nombre"])
                 for p in capas["pesca"]["posiciones"].get(wm, [])]
     cat = next(c for c in capas["categorias"] if str(c["id"]) == ident)
-    return [(p[0], p[1], False, p[2] if len(p) > 2 else cat["nombre"]) for p in cat["marcadores"].get(wm, [])]
+    return [(p[0], p[1], False, (p[2] if len(p) > 2 else "") or cat["nombre"]) for p in cat["marcadores"].get(wm, [])]
 
 
 def cell_entries(cfg, capas, wm_id):

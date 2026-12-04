@@ -126,11 +126,16 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 let version = null, conflicto = false;
 let L = null, layerErr = "";   // {capas, estilos} de /api/capas, o el aviso si no están
 async function loadCapas() {
+  let preparando = false;
   try {
     const r = await fetch("/api/capas"), d = await r.json();
+    preparando = !!d.preparando;
     if (!r.ok) throw new Error(d.error || r.status);
-    L = d;
+    L = d; layerErr = "";
   } catch (e) { layerErr = e.message || "No se han podido cargar las capas."; }
+  // con capas activas que no se pueden ver, el aviso va también a la barra de estado
+  if (layerErr && D.config.capas.length && !preparando) setEstado(layerErr, true);
+  if (preparando) setTimeout(loadCapas, 5000);
   invalidate(); renderSide(); draw();
 }
 async function load() {
@@ -257,10 +262,11 @@ function drawEntries(r) {
     if (x < -64 || y < -64 || x > r.width + 64 || y > r.height + 64) continue;
     const slots = gridSlots(list.length, base, list[0].tamano);
     list.slice(0, 9).forEach((e, i) => {
-      const [dx, dy, s] = slots[i];
+      let [dx, dy, s] = slots[i];
       if (cw < 6 && e.clave) {    // muy alejado: un punto por capa para no tapar el mapa
         ctx.fillStyle = e.estilo.juego ? "#e8a33a" : e.estilo.color; ctx.fillRect(x + dx / 4 - 1.5, y + dy / 4 - 1.5, 3, 3); return;
       }
+      s = Math.max(D.limites.tamano_min, Math.min(D.limites.tamano_max, s));   // como render_icon
       const im = entryImg(e, s); if (!im.complete || !im.naturalWidth) return;
       const ix = Math.round(x + dx - s / 2), iy = Math.round(y + dy - s / 2);
       ctx.drawImage(im, ix, iy, s, s);
@@ -596,6 +602,7 @@ $("btnAplicar").onclick = async () => {
     } else {
       const r = await (await fetch("/api/aplicar", { method: "POST" })).json();
       txt.textContent = r.log.join("\n") + (r.ok ? "\n\n✔ Hecho. Abre Dofus para verlos." : "\n\n✘ No se ha aplicado.");
+      if (!L) loadCapas();   // «Aplicar» puede haber preparado las capas que faltaban
     }
   } catch (e) { txt.textContent = "Error de conexión con el editor: " + e.message; }
   b.disabled = false; b.textContent = "Aplicar al juego";

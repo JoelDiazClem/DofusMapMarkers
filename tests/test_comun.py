@@ -250,7 +250,7 @@ def test_cell_entries_order_hidden_and_unknown():
 
 def test_layer_styles():
     st = C.layer_style("categoria:4", CAPAS)
-    assert st == {"forma": "circulo", "color": C.CATEGORY_COLORS[0], "texto": "V"}
+    assert st == {"forma": "circulo", "color": C.CATEGORY_COLORS[3], "texto": "V"}   # color según el id (4)
     assert C.layer_style("pesca", CAPAS) == C.PESCA_STYLE
     assert C.layer_style("recurso:999", CAPAS) is None and C.layer_style("raro", CAPAS) is None
     assert len(set(C.CATEGORY_COLORS)) == 12
@@ -269,3 +269,9 @@ def test_render_icon_game_image(tmp_path):
     im = C.render_icon({"imagen": "9.png", "juego": True}, 20, str(tmp_path), str(tmp_path / "juego"))
     assert im.size == (20, 20) and im.getpixel((10, 10))[:3] == (0, 255, 0)
     assert C.render_icon({"imagen": "9.png"}, 20, str(tmp_path), str(tmp_path / "juego")) is None
+
+
+def test_marker_without_name_uses_category_name():
+    capas = {**CAPAS, "categorias": [{"id": 4, "nombre": "varios", "marcadores": {"1": [[2, 2, ""]]}}]}
+    e = C.cell_entries({"tipos": {}, "iconos": [], "capas": ["categoria:4"], "capas_ocultas": []}, capas, 1)
+    assert e[(2, 2)][0]["nombre"] == "varios"
