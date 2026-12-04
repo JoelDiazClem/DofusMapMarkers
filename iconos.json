@@ -1,0 +1,8 @@
+{
+  "carpeta_juego": "C:/Users/19lil/AppData/Local/Ankama/Dofus-dofus3",
+  "tamano_por_defecto": 26,
+  "iconos": [
+    { "x": 5, "y": -18, "forma": "circulo", "color": "#e8302a", "texto": "Z", "nota": "prueba: zaap de Astrub" },
+    { "x": 0, "y": 0, "forma": "estrella", "color": "#f5c518", "nota": "prueba: [0,0]" }
+  ]
+}

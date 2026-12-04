@@ -1,0 +1,7 @@
+copia_original/
+cache/
+vista_previa/
+estado.json
+__pycache__/
+.superpowers/
+.pytest_cache/
