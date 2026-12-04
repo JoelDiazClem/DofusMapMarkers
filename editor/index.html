@@ -528,7 +528,7 @@ function renderCapas() {
   const c = L.capas, hidden = new Set(D.config.capas_ocultas), active = new Set(D.config.capas);
   const group = (gid, title, count, body) => `<details data-grupo="${gid}" ${openGroups.has(gid) ? "open" : ""}>
     <summary>${esc(title)} <span class="muted">${count}</span></summary>${body}</details>`;
-  let h = `<h2>Capas</h2><p class="muted">Lo que marques se ve en el mapa y se pinta en el juego al pulsar «Aplicar».</p>`;
+  let h = `<h2>Capas</h2><p class="muted">Lo que marques se ve en el mapa y se pinta en el juego al pulsar «Aplicar al juego».</p>`;
   for (const o of c.oficios) {
     const keys = o.recursos.map(r => "recurso:" + r).filter(k => L.estilos[k] && !hidden.has(k));
     if (!keys.length) continue;
