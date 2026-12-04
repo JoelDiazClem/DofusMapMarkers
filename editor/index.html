@@ -2,95 +2,115 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Editor de iconos del mapa</title>
+<title>Editor de iconos del mapa de Dofus</title>
 <style>
-  :root { --bg:#16181d; --panel:#1f2229; --line:#2e323c; --text:#e6e6e6; --muted:#9aa0ab; --accent:#e8a33a; --danger:#d9534f; }
+  /* Razones de color, tema y tipografía: anti-slop/DESIGN.md */
+  :root { --bg:#16181d; --panel:#1f2229; --field:#2a2e37; --field-hi:#3a3f4b; --edge:#7a8291; --line:#2e323c;
+          --text:#e6e6e6; --muted:#9aa0ab; --accent:#e8a33a; --danger:#ff7b72; }
   * { box-sizing:border-box; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI",system-ui,sans-serif; }
-  #app { display:grid; grid-template-columns:1fr 320px; grid-template-rows:48px 1fr; height:100%; }
-  header { grid-column:1/3; display:flex; align-items:center; gap:12px; padding:0 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+  #app { display:grid; grid-template-columns:1fr 320px; grid-template-rows:auto 1fr; height:100%; }
+  header { grid-column:1/3; display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:8px 14px; background:var(--panel); border-bottom:1px solid var(--line); }
   header h1 { font-size:15px; margin:0 8px 0 0; font-weight:600; }
   header .sp { flex:1; }
   #estado { color:var(--muted); font-size:13px; }
   #estado.err { color:var(--danger); }
-  select,input,button { font:inherit; color:var(--text); background:#2a2e37; border:1px solid var(--line); border-radius:6px; padding:5px 8px; }
-  button { cursor:pointer; }
-  button:hover { border-color:#4a505d; }
+  select,input,button { font:inherit; color:var(--text); background:var(--field); border:1px solid var(--edge); border-radius:6px; padding:5px 8px; }
+  button, select, input[type=color], input[type=range] { cursor:pointer; }
+  button:hover, select:hover { background:var(--field-hi); }
+  button:active { background:var(--field-hi); transform:translateY(1px); }
+  button:disabled { opacity:.55; cursor:not-allowed; transform:none; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   button.primary { background:var(--accent); color:#1a1a1a; border-color:var(--accent); font-weight:600; }
+  button.primary:hover { background:#f0b452; }
   button.danger { color:var(--danger); }
-  button:disabled { opacity:.5; cursor:default; }
-  #mapa { position:relative; overflow:hidden; cursor:grab; }
-  #mapa.drag { cursor:grabbing; }
+  main { position:relative; overflow:hidden; cursor:grab; min-height:0; }
+  main.drag { cursor:grabbing; }
   canvas { display:block; width:100%; height:100%; }
-  #coord { position:absolute; left:10px; bottom:10px; background:rgba(0,0,0,.65); padding:3px 8px; border-radius:5px; font-variant-numeric:tabular-nums; pointer-events:none; }
+  canvas:focus-visible { outline-offset:-3px; }
+  #coord { position:absolute; left:10px; bottom:10px; background:rgba(0,0,0,.75); padding:3px 8px; border-radius:5px; font-variant-numeric:tabular-nums; pointer-events:none; }
   #coord:empty { display:none; }
+  #cargando { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); pointer-events:none; }
+  #cargando[hidden] { display:none; }
   aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
   .tabs { display:flex; border-bottom:1px solid var(--line); }
   .tabs button { flex:1; border:0; border-radius:0; background:none; padding:10px; color:var(--muted); }
-  .tabs button.on { color:var(--text); box-shadow:inset 0 -2px var(--accent); }
-  .pane { padding:14px; overflow:auto; flex:1; display:none; }
-  .pane.on { display:block; }
+  .tabs button[aria-selected=true] { color:var(--text); font-weight:600; box-shadow:inset 0 -2px var(--accent); }
+  .pane { padding:14px; overflow:auto; flex:1; }
+  .pane[hidden] { display:none; }
   h2 { font-size:15px; margin:0 0 10px; }
-  h3 { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:16px 0 6px; font-weight:600; }
+  h3 { font-size:13px; color:var(--muted); margin:16px 0 6px; font-weight:600; }
   .muted { color:var(--muted); }
-  .row { display:flex; align-items:center; gap:8px; padding:6px; border-radius:6px; }
+  .row { display:flex; align-items:center; gap:8px; padding:6px; border-radius:6px; width:100%; text-align:left; border:1px solid transparent; background:none; }
   .row img { width:26px; height:26px; flex:none; }
   .row .n { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .row.click { cursor:pointer; }
-  .row.click:hover, .row.sel { background:#2a2e37; }
+  button.row:hover { background:var(--field); }
+  button.row[aria-current=true] { border-color:var(--accent); background:var(--field); font-weight:600; }
   .form label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
   .form input[type=text], .form select { width:100%; }
   .form input[type=color] { width:48px; height:32px; padding:2px; }
-  .form .line { display:flex; gap:10px; align-items:center; }
-  #prev { display:flex; justify-content:center; align-items:center; height:80px; background:#2a2e37; border-radius:6px; margin-top:12px; }
-  #log { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); width:min(640px,90%); max-height:45%; overflow:auto; background:rgba(15,16,20,.95); border:1px solid var(--line); border-radius:8px; padding:12px 14px; font:12px/1.5 Consolas,monospace; white-space:pre-wrap; display:none; }
-  #log .x { float:right; }
+  .form .line { display:flex; gap:10px; align-items:flex-end; }
+  #prev { display:flex; justify-content:center; align-items:center; height:80px; background:var(--field); border-radius:6px; margin-top:12px; }
+  #log { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); width:min(640px,90%); max-height:45%; overflow:auto; background:#0f1014; border:1px solid var(--edge); border-radius:8px; padding:12px 14px; font:12px/1.5 Consolas,monospace; white-space:pre-wrap; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  #log[hidden] { display:none; }
+  #log .x { float:right; margin-left:8px; }
+  @media (max-width: 760px) {
+    #app { grid-template-columns:1fr; grid-template-rows:auto 55vh 1fr; }
+    header { grid-column:1; }
+    aside { border-left:0; border-top:1px solid var(--line); }
+    button, select, input[type=text] { min-height:44px; }
+    .row { min-height:44px; }
+  }
 </style>
 </head>
 <body>
 <div id="app">
   <header>
     <h1>Iconos del mapa</h1>
-    <select id="selMapa" title="Mapamundi"></select>
+    <label for="selMapa" class="muted">Mapa</label>
+    <select id="selMapa"></select>
     <span class="sp"></span>
-    <span id="estado"></span>
-    <button id="btnAplicar" class="primary">Aplicar al juego</button>
+    <span id="estado" role="status"></span>
+    <button id="btnAplicar" class="primary" type="button">Aplicar al juego</button>
   </header>
-  <div id="mapa">
-    <canvas id="cv"></canvas>
-    <div id="coord"></div>
-    <div id="log"><button class="x" onclick="this.parentNode.style.display='none'">Cerrar</button><div id="logTxt"></div></div>
-  </div>
-  <aside>
-    <div class="tabs">
-      <button data-tab="casilla" class="on">Casilla</button>
-      <button data-tab="tipos">Tipos</button>
+  <main id="mapa">
+    <canvas id="cv" tabindex="0" role="application" aria-roledescription="mapa"
+            aria-label="Mapa. Flechas: elegir casilla. Más y menos: zoom. Intro: ir al panel de la casilla."></canvas>
+    <div id="cargando">Cargando el mapa…</div>
+    <div id="coord" aria-hidden="true"></div>
+    <div id="log" hidden aria-live="polite"><button class="x" type="button" id="logCerrar">Cerrar</button><div id="logTxt"></div></div>
+  </main>
+  <aside aria-label="Panel de la casilla y de los tipos">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-casilla" aria-controls="pane-casilla" aria-selected="true" data-tab="casilla">Casilla</button>
+      <button type="button" role="tab" id="tab-tipos" aria-controls="pane-tipos" aria-selected="false" data-tab="tipos" tabindex="-1">Tipos</button>
     </div>
-    <div class="pane on" id="pane-casilla"></div>
-    <div class="pane" id="pane-tipos"></div>
+    <div class="pane" id="pane-casilla" role="tabpanel" aria-labelledby="tab-casilla"></div>
+    <div class="pane" id="pane-tipos" role="tabpanel" aria-labelledby="tab-tipos" hidden></div>
   </aside>
 </div>
 <script>
 "use strict";
 const TILE = 1024;
 const FORMAS = [["circulo","Círculo"],["estrella","Estrella"],["cuadrado","Cuadrado"],["rombo","Rombo"]];
-let D = null;              // {config, worldmaps, imagenes}
+let D = null;              // {config, version, worldmaps, imagenes}
 let wmId = "1";
-let view = { s: 0.1, ox: 0, oy: 0 };   // escala pantalla/zoom1, origen en px del mapa
-let hover = null, selected = null, editingType = null;
+let view = { s: 0.1, ox: 0, oy: 0 };   // escala pantalla/zoom 1 y origen en px del mapa
+let hover = null, selected = null, editingType = null, tileErrors = 0;
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
 const tileCache = new Map(), iconCache = new Map();
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-// ------------------------------------------------------------ datos
 let version = null, conflicto = false;
 async function load() {
+  setEstado("Cargando datos…");
   let r, d;
   try { r = await fetch("/api/datos"); d = await r.json(); }
-  catch (e) { setEstado("No puedo conectar con el editor. ¿Está abierta su ventana?", true); return; }
-  if (!r.ok) { setEstado(d.error || "Error al cargar los datos", true); return; }
+  catch (e) { setEstado("No puedo conectar con el editor. ¿Está abierta su ventana?", true); $("cargando").textContent = "Sin conexión con el editor."; return; }
+  if (!r.ok) { setEstado(d.error || "Error al cargar los datos", true); $("cargando").textContent = d.error || "Error al cargar los datos."; return; }
   D = d; version = d.version;
   const sel = $("selMapa");
   for (const id of Object.keys(D.worldmaps).sort((a, b) => a - b)) {
@@ -99,11 +119,13 @@ async function load() {
     sel.appendChild(o);
   }
   sel.value = wmId;
+  setEstado("");
   fit(); renderSide(); draw();
 }
-let saveTimer = null, pending = null;
-async function saveNow() {          // devuelve true si los datos quedaron guardados
-  clearTimeout(saveTimer); saveTimer = null;
+
+// Los guardados van en cola: cada uno sale con la versión que devolvió el anterior.
+let saveTimer = null, saveChain = Promise.resolve(true);
+async function doSave() {
   if (conflicto) return false;
   try {
     const r = await fetch("/api/datos", { method: "PUT", body: JSON.stringify(D.config),
@@ -114,30 +136,28 @@ async function saveNow() {          // devuelve true si los datos quedaron guard
     version = d.version; setEstado("Guardado"); return true;
   } catch (e) { setEstado("No se ha podido guardar: " + e.message, true); return false; }
 }
+function saveNow() { clearTimeout(saveTimer); saveTimer = null; return (saveChain = saveChain.then(doSave)); }
 function save() {
   if (conflicto) { setEstado("Los datos han cambiado en otra pestaña o fuera del editor. Recarga la página.", true); return; }
   setEstado("Guardando…");
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { pending = saveNow(); }, 300);
+  saveTimer = setTimeout(saveNow, 300);
 }
 function setEstado(t, err) { const e = $("estado"); e.textContent = t; e.className = err ? "err" : ""; }
 const wm = () => D.worldmaps[wmId];
 const tipos = () => D.config.tipos;
-const iconsHere = () => D.config.iconos.filter(i => String(i.mapa ?? 1) === wmId);
+const iconsHere = () => D.config.iconos.filter(i => String(i.mapa) === wmId);
+const sizeOf = t => t.tamano || D.config.tamano_por_defecto;
 
-// ------------------------------------------------------------ iconos
+// Los iconos los dibuja el servidor con el mismo código que el parcheo.
 function styleOf(t) { const s = {...t}; delete s.nombre; return s; }
-function iconURL(style) {
-  const size = style.tamano || D.config.tamano_por_defecto || 26;
-  return "/api/icono.png?" + new URLSearchParams({ estilo: JSON.stringify(style), tamano: size });
-}
-function iconImg(style) {
-  const url = iconURL(style);
+function iconURL(t) { return "/api/icono.png?" + new URLSearchParams({ estilo: JSON.stringify(styleOf(t)), tamano: sizeOf(t) }); }
+function iconImg(t) {
+  const url = iconURL(t);
   if (!iconCache.has(url)) { const im = new Image(); im.onload = draw; im.src = url; iconCache.set(url, im); }
   return iconCache.get(url);
 }
 
-// ------------------------------------------------------------ mapa
 function resize() {
   const r = cv.parentNode.getBoundingClientRect(), dpr = devicePixelRatio || 1;
   cv.width = r.width * dpr; cv.height = r.height * dpr;
@@ -152,20 +172,27 @@ function fit() {
 }
 function tile(id, zoom, n) {
   const key = `${id}/${zoom}/${n}`;
-  if (!tileCache.has(key)) { const im = new Image(); im.onload = draw; im.src = `/tiles/${key}.jpg`; tileCache.set(key, im); }
+  if (!tileCache.has(key)) {
+    const im = new Image();
+    im.onload = draw;
+    im.onerror = () => { tileErrors++; setEstado("Faltan imágenes del mapa. Cierra y vuelve a abrir el editor para regenerarlas.", true); };
+    im.src = `/tiles/${key}.jpg`; tileCache.set(key, im);
+  }
   return tileCache.get(key);
 }
-function drawLevel(lv) {
+function drawLevel(lv) {          // devuelve cuántas teselas visibles faltan por cargar
   const r = cv.getBoundingClientRect(), z = lv.escala, span = TILE / z;
-  const rows = Math.ceil(wm().totalHeight * z / TILE);
+  const rows = Math.ceil(Math.round(wm().totalHeight * z) / TILE);
   const c0 = Math.max(0, Math.floor(view.ox / span)), c1 = Math.min(lv.cols - 1, Math.floor((view.ox + r.width / view.s) / span));
   const r0 = Math.max(0, Math.floor(view.oy / span)), r1 = Math.min(rows - 1, Math.floor((view.oy + r.height / view.s) / span));
+  let pending = 0;
   for (let row = r0; row <= r1; row++) for (let col = c0; col <= c1; col++) {
     const im = tile(wmId, lv.zoom, row * lv.cols + col + 1);
-    if (!im.complete || !im.naturalWidth) continue;
+    if (!im.complete || !im.naturalWidth) { pending++; continue; }
     ctx.drawImage(im, (col * span - view.ox) * view.s, (row * span - view.oy) * view.s,
                   im.naturalWidth / z * view.s + 0.5, im.naturalHeight / z * view.s + 0.5);
   }
+  return pending;
 }
 const toScreen = (px, py) => [(px - view.ox) * view.s, (py - view.oy) * view.s];
 const cellRect = (x, y) => { const m = wm(); return [m.origineX + x * m.mapWidth, m.origineY + y * m.mapHeight, m.mapWidth, m.mapHeight]; };
@@ -175,30 +202,33 @@ function draw() {
   ctx.fillStyle = "#101216"; ctx.fillRect(0, 0, r.width, r.height);
   const lvls = wm().zooms;
   const target = lvls.find(l => l.escala >= view.s) || lvls[lvls.length - 1];
-  drawLevel(lvls[0]);                       // fondo rapido mientras carga el nivel bueno
+  const pending = drawLevel(lvls[0]);        // fondo rápido mientras carga el nivel bueno
   if (target !== lvls[0]) drawLevel(target);
+  $("cargando").hidden = pending === 0 || tileErrors > 0;
 
   const m = wm(), cw = m.mapWidth * view.s, ch = m.mapHeight * view.s;
-  if (cw > 18) {                             // rejilla de casillas
+  if (cw > 18) {                             // rejilla de casillas cuando son lo bastante grandes
     ctx.strokeStyle = "rgba(255,255,255,.12)"; ctx.lineWidth = 1; ctx.beginPath();
     const [sx] = toScreen(m.origineX, 0), [, sy] = toScreen(0, m.origineY);
     for (let x = ((sx % cw) + cw) % cw; x < r.width; x += cw) { ctx.moveTo(x, 0); ctx.lineTo(x, r.height); }
     for (let y = ((sy % ch) + ch) % ch; y < r.height; y += ch) { ctx.moveTo(0, y); ctx.lineTo(r.width, y); }
     ctx.stroke();
   }
-  for (const [cell, color] of [[selected, "#e8a33a"], [hover, "rgba(255,255,255,.8)"]]) {
+  // casilla bajo el ratón: discontinua; seleccionada: continua en ámbar (forma, no solo color)
+  for (const [cell, color, dash] of [[hover, "rgba(255,255,255,.9)", [5, 4]], [selected, "#e8a33a", []]]) {
     if (!cell) continue;
     const [px, py, w, h] = cellRect(cell.x, cell.y), [x, y] = toScreen(px, py);
-    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.strokeRect(x, y, w * view.s, h * view.s);
+    ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.strokeRect(x, y, w * view.s, h * view.s);
   }
-  // iconos (varios en la misma casilla se reparten un poco)
+  ctx.setLineDash([]);
+  // varios iconos en la misma casilla se reparten un poco para que no se tapen
   const byCell = new Map();
   for (const ic of iconsHere()) { const k = ic.x + "," + ic.y; (byCell.get(k) || byCell.set(k, []).get(k)).push(ic); }
   for (const list of byCell.values()) list.forEach((ic, i) => {
     const t = tipos()[ic.tipo]; if (!t) return;
-    const im = iconImg(styleOf(t)); if (!im.complete || !im.naturalWidth) return;
-    const [px, py] = [m.origineX + (ic.x + .5) * m.mapWidth, m.origineY + (ic.y + .5) * m.mapHeight];
-    const [x, y] = toScreen(px, py), off = (i - (list.length - 1) / 2) * im.naturalWidth * 0.6;
+    const im = iconImg(t); if (!im.complete || !im.naturalWidth) return;
+    const [x, y] = toScreen(m.origineX + (ic.x + .5) * m.mapWidth, m.origineY + (ic.y + .5) * m.mapHeight);
+    const off = (i - (list.length - 1) / 2) * im.naturalWidth * 0.6;
     ctx.drawImage(im, x - im.naturalWidth / 2 + off, y - im.naturalHeight / 2);
   });
 }
@@ -207,8 +237,22 @@ function cellAt(ev) {
   const px = view.ox + (ev.clientX - r.left) / view.s, py = view.oy + (ev.clientY - r.top) / view.s;
   return { x: Math.floor((px - m.origineX) / m.mapWidth), y: Math.floor((py - m.origineY) / m.mapHeight) };
 }
+function zoomAt(factor, mx, my) {
+  const wx = view.ox + mx / view.s, wy = view.oy + my / view.s;
+  view.s = Math.min(2, Math.max(0.05, view.s * factor));
+  view.ox = wx - mx / view.s; view.oy = wy - my / view.s; draw();
+}
+function selectCell(cell) {
+  selected = cell; $("coord").textContent = `[${cell.x}, ${cell.y}]`;
+  showTab("casilla"); renderCasilla(); draw();
+}
+function centerOnCell(cell) {      // mueve la vista solo si la casilla se sale de la pantalla
+  const r = cv.getBoundingClientRect(), [px, py, w, h] = cellRect(cell.x, cell.y), [x, y] = toScreen(px, py);
+  if (x < 0 || y < 0 || x + w * view.s > r.width || y + h * view.s > r.height) {
+    view.ox = px + w / 2 - r.width / 2 / view.s; view.oy = py + h / 2 - r.height / 2 / view.s;
+  }
+}
 
-// ------------------------------------------------------------ interaccion
 let drag = null;
 cv.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, moved: false }; });
 addEventListener("mousemove", e => {
@@ -217,53 +261,78 @@ addEventListener("mousemove", e => {
     if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; cv.parentNode.classList.add("drag"); }
     if (drag.moved) { view.ox = drag.ox - dx / view.s; view.oy = drag.oy - dy / view.s; draw(); }
   }
-  if (e.target === cv && D) {
-    hover = cellAt(e); $("coord").textContent = `[${hover.x}, ${hover.y}]`; draw();
-  }
+  if (e.target === cv && D) { hover = cellAt(e); $("coord").textContent = `[${hover.x}, ${hover.y}]`; draw(); }
 });
 addEventListener("mouseup", e => {
-  if (drag && !drag.moved && e.target === cv) { selected = cellAt(e); showTab("casilla"); renderSide(); draw(); }
+  if (drag && !drag.moved && e.target === cv && D) selectCell(cellAt(e));
   drag = null; cv.parentNode.classList.remove("drag");
 });
-cv.addEventListener("mouseleave", () => { hover = null; $("coord").textContent = ""; draw(); });
+cv.addEventListener("mouseleave", () => { hover = null; $("coord").textContent = selected ? `[${selected.x}, ${selected.y}]` : ""; draw(); });
 cv.addEventListener("wheel", e => {
   e.preventDefault();
-  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-  const wx = view.ox + mx / view.s, wy = view.oy + my / view.s;
-  view.s = Math.min(2, Math.max(0.05, view.s * Math.pow(1.0015, -e.deltaY)));
-  view.ox = wx - mx / view.s; view.oy = wy - my / view.s; draw();
+  const r = cv.getBoundingClientRect();
+  zoomAt(Math.pow(1.0015, -e.deltaY), e.clientX - r.left, e.clientY - r.top);
 }, { passive: false });
-$("selMapa").addEventListener("change", e => { wmId = e.target.value; selected = null; fit(); renderSide(); draw(); });
+cv.addEventListener("keydown", e => {
+  if (!D) return;
+  const r = cv.getBoundingClientRect();
+  const moves = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (moves[e.key]) {
+    e.preventDefault();
+    const base = selected || cellAt({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 });
+    const cell = { x: base.x + moves[e.key][0], y: base.y + moves[e.key][1] };
+    centerOnCell(cell); selectCell(cell);
+  } else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomAt(1.25, r.width / 2, r.height / 2); }
+  else if (e.key === "-") { e.preventDefault(); zoomAt(0.8, r.width / 2, r.height / 2); }
+  else if (e.key === "Enter" && selected) {
+    e.preventDefault();
+    const first = $("pane-casilla").querySelector("button"); if (first) first.focus();
+  }
+});
+$("selMapa").addEventListener("change", e => { wmId = e.target.value; selected = null; $("coord").textContent = ""; fit(); renderSide(); draw(); });
 addEventListener("resize", resize);
+addEventListener("keydown", e => { if (e.key === "Escape" && !$("log").hidden) { $("log").hidden = true; $("btnAplicar").focus(); } });
+$("logCerrar").onclick = () => { $("log").hidden = true; $("btnAplicar").focus(); };
 
-// ------------------------------------------------------------ panel lateral
+const TABS = [...document.querySelectorAll("[role=tab]")];
 function showTab(name) {
-  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
-  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + name));
+  for (const b of TABS) {
+    const on = b.dataset.tab === name;
+    b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1;
+    $("pane-" + b.dataset.tab).hidden = !on;
+  }
 }
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+TABS.forEach((b, i) => {
+  b.onclick = () => showTab(b.dataset.tab);
+  b.onkeydown = e => {   // flechas entre pestañas, como en cualquier lista de pestañas
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+    showTab(next.dataset.tab); next.focus();
+  };
+});
 
 function renderSide() { renderCasilla(); renderTipos(); }
 
 function renderCasilla() {
   const p = $("pane-casilla");
-  if (!selected) { p.innerHTML = `<p class="muted">Haz clic en una casilla del mapa para ver y poner iconos.</p>`; return; }
+  if (!selected) { p.innerHTML = `<p class="muted">Haz clic en una casilla del mapa (o usa las flechas con el mapa seleccionado) para ver y poner iconos.</p>`; return; }
   const here = D.config.iconos.map((ic, idx) => ({ic, idx}))
-    .filter(({ic}) => String(ic.mapa ?? 1) === wmId && ic.x === selected.x && ic.y === selected.y);
-  let h = `<h2>Casilla [${selected.x}, ${selected.y}]</h2><h3>Iconos aquí</h3>`;
+    .filter(({ic}) => String(ic.mapa) === wmId && ic.x === selected.x && ic.y === selected.y);
+  let h = `<h2>Casilla [${selected.x}, ${selected.y}]</h2><h3>Iconos en esta casilla</h3>`;
   h += here.length ? here.map(({ic, idx}) => {
     const t = tipos()[ic.tipo];
-    return `<div class="row">${t ? `<img src="${iconURL(styleOf(t))}">` : ""}<span class="n">${esc(t ? t.nombre : "(tipo borrado)")}</span>
-            <button class="danger" data-quitar="${idx}">Quitar</button></div>`;
-  }).join("") : `<p class="muted">Ninguno.</p>`;
+    return `<div class="row">${t ? `<img src="${iconURL(t)}" alt="" width="26" height="26">` : ""}<span class="n">${esc(t ? t.nombre : "(tipo borrado)")}</span>
+            <button type="button" class="danger" data-quitar="${idx}" aria-label="Quitar ${esc(t ? t.nombre : "icono")}">Quitar</button></div>`;
+  }).join("") : `<p class="muted">Esta casilla aún no tiene iconos.</p>`;
   const ids = Object.keys(tipos());
-  h += `<h3>Añadir</h3>`;
-  h += ids.length ? ids.map(id => `<div class="row click" data-poner="${esc(id)}"><img src="${iconURL(styleOf(tipos()[id]))}"><span class="n">${esc(tipos()[id].nombre)}</span></div>`).join("")
-                  : `<p class="muted">Aún no hay tipos. Créalos en la pestaña «Tipos».</p>`;
+  h += `<h3>Añadir un icono</h3>`;
+  h += ids.length ? ids.map(id => `<button type="button" class="row" data-poner="${esc(id)}"><img src="${iconURL(tipos()[id])}" alt="" width="26" height="26"><span class="n">${esc(tipos()[id].nombre)}</span></button>`).join("")
+                  : `<p class="muted">Aún no hay tipos. Crea uno en la pestaña «Tipos».</p>`;
   p.innerHTML = h;
   p.querySelectorAll("[data-quitar]").forEach(b => b.onclick = () => { D.config.iconos.splice(+b.dataset.quitar, 1); save(); renderCasilla(); draw(); });
   p.querySelectorAll("[data-poner]").forEach(b => b.onclick = () => {
     D.config.iconos.push({ x: selected.x, y: selected.y, mapa: +wmId, tipo: b.dataset.poner }); save(); renderCasilla(); draw();
+    $("pane-casilla").querySelector(`[data-poner="${CSS.escape(b.dataset.poner)}"]`)?.focus();
   });
 }
 
@@ -272,34 +341,36 @@ function usos(id) { return D.config.iconos.filter(i => i.tipo === id).length; }
 
 function renderTipos() {
   const p = $("pane-tipos"), ids = Object.keys(tipos());
-  let h = `<button id="nuevoTipo">+ Nuevo tipo</button><h3>Tipos</h3>`;
-  h += ids.map(id => `<div class="row click ${id === editingType ? "sel" : ""}" data-edit="${esc(id)}"><img src="${iconURL(styleOf(tipos()[id]))}">
-        <span class="n">${esc(tipos()[id].nombre)}</span><span class="muted">${usos(id)}</span></div>`).join("") || `<p class="muted">Ninguno todavía.</p>`;
+  let h = `<button type="button" id="nuevoTipo">Nuevo tipo</button><h3>Tipos</h3>`;
+  h += ids.map(id => `<button type="button" class="row" data-edit="${esc(id)}" aria-current="${id === editingType}"><img src="${iconURL(tipos()[id])}" alt="" width="26" height="26">
+        <span class="n">${esc(tipos()[id].nombre)}</span><span class="muted" aria-label="${usos(id)} iconos">${usos(id)}</span></button>`).join("")
+       || `<p class="muted">Aún no hay tipos. Crea el primero con «Nuevo tipo».</p>`;
   if (editingType && tipos()[editingType]) h += formTipo(editingType);
   p.innerHTML = h;
   $("nuevoTipo").onclick = () => {
     const id = newTypeId();
-    tipos()[id] = { nombre: "Nuevo tipo", forma: "circulo", color: "#3a8ee8", texto: "" };
-    editingType = id; save(); renderSide();
+    tipos()[id] = { nombre: "Nuevo tipo", forma: "circulo", color: "#3a8ee8" };
+    editingType = id; save(); renderSide(); $("fNombre").focus(); $("fNombre").select();
   };
-  p.querySelectorAll("[data-edit]").forEach(r => r.onclick = () => { editingType = r.dataset.edit; renderTipos(); });
+  p.querySelectorAll("[data-edit]").forEach(r => r.onclick = () => { editingType = r.dataset.edit; renderTipos(); $("fNombre").focus(); });
   if (editingType && tipos()[editingType]) bindForm(editingType);
 }
 
 function formTipo(id) {
-  const t = tipos()[id], size = t.tamano || D.config.tamano_por_defecto || 26;
+  const t = tipos()[id];
   return `<div class="form"><h3>Editar tipo</h3>
-    <label>Nombre</label><input type="text" id="fNombre" value="${esc(t.nombre)}">
-    <label>Imagen propia (carpeta «imagenes»)</label>
+    <label for="fNombre">Nombre</label><input type="text" id="fNombre" value="${esc(t.nombre)}">
+    <label for="fImagen">Imagen propia (carpeta «imagenes»)</label>
     <select id="fImagen"><option value="">Ninguna: usar forma</option>${D.imagenes.map(f => `<option ${t.imagen === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>
-    <div id="fForma"><label>Forma</label><select id="fFormaSel">${FORMAS.map(([v, n]) => `<option value="${v}" ${t.forma === v ? "selected" : ""}>${n}</option>`).join("")}</select>
-    <div class="line"><div><label>Color</label><input type="color" id="fColor" value="${esc(t.color || "#3a8ee8")}"></div>
-    <div style="flex:1"><label>Texto (máx. 2)</label><input type="text" id="fTexto" maxlength="2" value="${esc(t.texto || "")}"></div></div></div>
-    <label>Tamaño: <span id="fTamV">${size}</span> px</label><input type="range" id="fTam" min="12" max="64" value="${size}" style="width:100%">
-    <div id="prev"><img id="fPrev" src="${iconURL(styleOf(t))}"></div>
-    <p><button class="danger" id="fBorrar">Borrar tipo</button></p></div>`;
+    <div id="fForma"><label for="fFormaSel">Forma</label><select id="fFormaSel">${FORMAS.map(([v, n]) => `<option value="${v}" ${t.forma === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+    <div class="line"><div><label for="fColor">Color</label><input type="color" id="fColor" value="${esc(t.color || "#3a8ee8")}"></div>
+    <div style="flex:1"><label for="fTexto">Letras (máx. 2)</label><input type="text" id="fTexto" maxlength="2" value="${esc(t.texto || "")}"></div></div></div>
+    <label for="fTam">Tamaño: <span id="fTamV">${sizeOf(t)}</span> px</label><input type="range" id="fTam" min="12" max="64" value="${sizeOf(t)}" style="width:100%">
+    <div id="prev"><img id="fPrev" src="${iconURL(t)}" alt="Vista previa del icono"></div>
+    <p><button type="button" class="danger" id="fBorrar">Borrar tipo</button></p></div>`;
 }
 
+const FIELDS = ["fNombre", "fTexto", "fFormaSel", "fColor", "fImagen", "fTam"];
 function bindForm(id) {
   const t = tipos()[id];
   const upd = () => {
@@ -308,45 +379,41 @@ function bindForm(id) {
     const tx = $("fTexto").value.trim(); if (tx) t.texto = tx; else delete t.texto;
     const im = $("fImagen").value; if (im) t.imagen = im; else delete t.imagen;
     t.tamano = +$("fTam").value; $("fTamV").textContent = t.tamano;
-    $("fForma").style.opacity = im ? .4 : 1;
-    $("fPrev").src = iconURL(styleOf(t));
+    $("fForma").style.opacity = im ? .5 : 1;
+    $("fPrev").src = iconURL(t);
     save(); draw();
   };
-  ["fNombre", "fTexto"].forEach(i => $(i).addEventListener("input", upd));
-  ["fFormaSel", "fColor", "fImagen", "fTam"].forEach(i => $(i).addEventListener("input", upd));
-  ["fNombre", "fTexto", "fFormaSel", "fImagen", "fTam"].forEach(i => $(i).addEventListener("change", () => { renderCasilla(); refreshList(); }));
-  $("fColor").addEventListener("change", () => { renderCasilla(); refreshList(); });
-  $("fForma").style.opacity = t.imagen ? .4 : 1;
+  for (const f of FIELDS) { $(f).oninput = upd; $(f).onchange = () => { renderCasilla(); refreshList(); }; }
+  $("fForma").style.opacity = t.imagen ? .5 : 1;
   $("fBorrar").onclick = () => {
     const n = usos(id);
     if (!confirm(n ? `Se quitarán también ${n} icono(s) de este tipo del mapa. ¿Borrar «${t.nombre}»?` : `¿Borrar «${t.nombre}»?`)) return;
     delete tipos()[id];
     D.config.iconos = D.config.iconos.filter(i => i.tipo !== id);
-    editingType = null; save(); renderSide(); draw();
+    editingType = null; save(); renderSide(); draw(); $("nuevoTipo").focus();
   };
 }
-function refreshList() {   // refresca la lista sin rehacer el formulario (para no perder el foco)
+function refreshList() {   // refresca la lista sin rehacer el formulario, para no perder el foco
   document.querySelectorAll("#pane-tipos [data-edit]").forEach(r => {
     const t = tipos()[r.dataset.edit]; if (!t) return;
-    r.querySelector("img").src = iconURL(styleOf(t)); r.querySelector(".n").textContent = t.nombre;
+    r.querySelector("img").src = iconURL(t); r.querySelector(".n").textContent = t.nombre;
   });
 }
 
-// ------------------------------------------------------------ aplicar
 $("btnAplicar").onclick = async () => {
   const b = $("btnAplicar"), log = $("log"), txt = $("logTxt");
   b.disabled = true; b.textContent = "Aplicando…";
-  log.style.display = "block"; txt.textContent = "Aplicando los iconos al juego (puede tardar uno o dos minutos)…";
+  log.hidden = false; txt.textContent = "Aplicando los iconos al juego (puede tardar uno o dos minutos)…";
   try {
-    if (pending) await pending;                       // un guardado ya en marcha
     if (!(await saveNow())) {
       txt.textContent = $("estado").textContent + "\n\n✘ No se ha aplicado: primero hay que guardar los cambios.";
-      b.disabled = false; b.textContent = "Aplicar al juego"; return;
+    } else {
+      const r = await (await fetch("/api/aplicar", { method: "POST" })).json();
+      txt.textContent = r.log.join("\n") + (r.ok ? "\n\n✔ Hecho. Abre Dofus para verlos." : "\n\n✘ No se ha aplicado.");
     }
-    const r = await (await fetch("/api/aplicar", { method: "POST" })).json();
-    txt.textContent = r.log.join("\n") + (r.ok ? "\n\n✔ Hecho. Abre Dofus para verlos." : "\n\n✘ No se ha aplicado.");
   } catch (e) { txt.textContent = "Error de conexión con el editor: " + e.message; }
   b.disabled = false; b.textContent = "Aplicar al juego";
+  $("logCerrar").focus();
 };
 
 resize();

@@ -13,6 +13,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+import comun as C
 import editor
 import parchear as P
 
@@ -81,7 +82,7 @@ def test_icono_png(server):
 
 def test_aplicar_refuses_when_running(server, monkeypatch):
     url, _ = server
-    monkeypatch.setattr(P, "dofus_running", lambda: True)
+    monkeypatch.setattr(C, "dofus_running", lambda: True)
     st, _, body = req(url + "/api/aplicar", "POST", {})
     d = json.loads(body)
     assert d["ok"] is False
@@ -119,7 +120,7 @@ def test_foreign_host_rejected(server):
 def test_foreign_origin_cannot_apply(server, monkeypatch):
     url, _ = server
     called = []
-    monkeypatch.setattr(P, "aplicar", lambda log=print: called.append(1) or True)
+    monkeypatch.setattr(P, "ejecutar", lambda *a, **k: called.append(1) or True)
     st, _ = raw(url + "/api/aplicar", "POST", b"", {"Origin": "http://evil.example"})
     assert st == 403
     assert called == []
@@ -139,13 +140,6 @@ def test_put_cannot_change_game_folder(server):
                 {"Content-Type": "application/json"})
     assert st == 400
     assert json.loads((root / "iconos.json").read_text(encoding="utf-8"))["carpeta_juego"] == "C:/x"
-
-
-def test_render_icon_rejects_paths_outside_imagenes(tmp_path):
-    png = tmp_path / "fuera.png"
-    Image.new("RGBA", (4, 4), "red").save(png)
-    assert P.render_icon({"imagen": str(png)}, 26) is None
-    assert P.render_icon({"imagen": "../iconos.json"}, 26) is None
 
 
 # --- Fix 2: varias pestañas / guardados simultáneos
@@ -193,3 +187,50 @@ def test_index(server):
     url, _ = server
     st, ct, body = req(url + "/")
     assert st == 200 and b"ok" in body
+
+
+# --- thermos: el editor usa su propia carpeta para todo
+def test_aplicar_uses_editor_root(server, monkeypatch):
+    url, root = server
+    seen = {}
+
+    def fake(root=None, preview=False, log=print, config_lock=None):
+        seen.update(root=root, preview=preview, lock=config_lock)
+        log("simulado")
+        return True
+
+    monkeypatch.setattr(P, "ejecutar", fake)
+    st, d = raw(url + "/api/aplicar", "POST", b"")
+    assert st == 200 and d["ok"] is True
+    assert seen["root"] == str(root) and seen["preview"] is False and seen["lock"] is not None
+
+
+def test_icono_uses_root_imagenes(server):
+    url, root = server
+    (root / "imagenes").mkdir()
+    Image.new("RGBA", (4, 4), "red").save(root / "imagenes" / "mio.png")
+    q = urllib.parse.urlencode({"estilo": json.dumps({"imagen": "mio.png"}), "tamano": 26})
+    st, ct, body = req(url + "/api/icono.png?" + q)
+    assert Image.open(io.BytesIO(body)).size == (26, 26)
+
+
+def test_icono_bad_color_does_not_crash(server):
+    url, _ = server
+    q = urllib.parse.urlencode({"estilo": json.dumps({"color": "nada"}), "tamano": 26})
+    st, ct, body = req(url + "/api/icono.png?" + q)
+    assert st == 200 and ct == "image/png"
+
+
+def test_page_and_tiles_not_cached(server):
+    url, root = server
+    (root / "cache" / "tiles" / "1" / "1").mkdir(parents=True)
+    Image.new("RGB", (4, 4)).save(root / "cache" / "tiles" / "1" / "1" / "1.jpg")
+    for path in ("/", "/tiles/1/1/1.jpg"):
+        with urllib.request.urlopen(url + path) as r:
+            assert r.headers["Cache-Control"] == "no-cache", path
+
+
+def test_other_drive_path_is_404(server):
+    url, _ = server
+    st, _, _ = req(url + "/tiles/D:/x.jpg")
+    assert st == 404

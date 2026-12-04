@@ -41,8 +41,9 @@ Los iconos se aplican al juego con el parcheador que ya existe (`parchear.py`).
   "iconos": [ { "x": 5, "y": -18, "mapa": 1, "tipo": "t1" } ]
 }
 ```
-`parchear.py` resuelve `tipo` → estilo; un icono con estilo propio (formato actual)
-sigue funcionando. Al arrancar, los iconos actuales sin tipo se migran a tipos.
+Un icono es solo `{x, y, mapa, tipo}` (más una `nota` opcional); su aspecto es el de su tipo.
+Al cargar, una configuración antigua se convierte sin perder nada: un icono con estilo propio
+pasa a un tipo con ese estilo (o a una «variante» de su tipo si ya tenía uno), y sus notas se conservan.
 
 **Imágenes del mapa** — se extraen una vez de `copia_original/` a `cache/tiles/<mapa>/<zoom>/<n>.jpg`
 (se regeneran si la copia original cambia tras una actualización del juego).

@@ -1,21 +1,44 @@
 """Devuelve los archivos originales del mapamundi al juego (deshace parchear.py)."""
-import os, sys, json, shutil, subprocess
+import os
+import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-cfg = json.load(open(os.path.join(HERE, "iconos.json"), encoding="utf-8"))
-wm = os.path.join(cfg["carpeta_juego"], "Dofus_Data", "StreamingAssets", "Content", "Picto", "Worldmaps")
-backup = os.path.join(HERE, "copia_original")
+import comun as C
 
-if "Dofus.exe" in subprocess.run(["tasklist", "/FI", "IMAGENAME eq Dofus.exe"], capture_output=True, text=True).stdout:
-    sys.exit("Dofus esta abierto. Cierralo y vuelve a ejecutar.")
-for name in ("worldmap_assets_.bundle", "catalog_1.0.bin"):
-    src = os.path.join(backup, name)
-    if not os.path.exists(src):
-        sys.exit(f"No hay copia de {name}; usa 'Reparar' en el launcher de Ankama.")
-    shutil.copy2(src, os.path.join(wm, name))
-state = os.path.join(HERE, "estado.json")
-if os.path.exists(state):
-    s = json.load(open(state))
-    s.pop("parcheado_sha", None)
-    json.dump(s, open(state, "w"), indent=2)
-print("Originales restaurados.")
+
+def main(root=C.HERE, log=print):
+    """True si el juego queda con los originales (o ya lo estaba, o se ha actualizado)."""
+    if C.dofus_running():
+        log("Dofus está abierto. Ciérralo y vuelve a intentarlo.")
+        return False
+    try:
+        game = C.game_paths(C.load_config(root))
+    except ValueError as e:
+        log(str(e))
+        return False
+    backup = C.project_paths(root)["backup"]
+    state = C.load_state(root)
+    current = C.sha256(game["bundle"])
+
+    if current == state.get("original_sha"):
+        log("El juego ya tiene los archivos originales.")
+        return True
+    if current not in C.known_patched(state):
+        crc = C.catalog_crc(C.read_bytes(game["catalog"]), os.path.getsize(game["bundle"]))
+        if crc:
+            log("El juego se ha actualizado desde el último parcheo: sus archivos ya son los originales "
+                "nuevos y no hace falta restaurar nada.")
+            return True
+        log("Los archivos del juego están a medio parchear: restauro la copia.")
+
+    for name in (C.BUNDLE_NAME, C.CATALOG_NAME):
+        if not os.path.exists(os.path.join(backup, name)):
+            log(f"No hay copia de {name}; usa «Reparar» en el launcher de Ankama.")
+            return False
+    for name, dst in ((C.BUNDLE_NAME, game["bundle"]), (C.CATALOG_NAME, game["catalog"])):
+        C.write_bytes_atomic(dst, C.read_bytes(os.path.join(backup, name)))
+    log("Originales restaurados.")
+    return True
+
+
+if __name__ == "__main__":
+    sys.exit(0 if main() else 1)

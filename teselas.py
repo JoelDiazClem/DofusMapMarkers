@@ -1,77 +1,63 @@
 """Extrae una vez las imagenes del mapamundi (desde copia_original/) a cache/tiles/<mapa>/<zoom>/<n>.jpg
 para que el editor pueda mostrarlas. Se regeneran solas si el juego se actualiza."""
-import os, json, math, warnings
-warnings.filterwarnings("ignore")
+import os
 
-import UnityPy
-from PIL import Image
-
+import comun as C
 import parchear as P
 
-CACHE = os.path.join(P.HERE, "cache")
-TILES = os.path.join(CACHE, "tiles")
-VERSION = os.path.join(TILES, "version.json")
-WORLDMAPS = os.path.join(CACHE, "worldmaps.json")
+
+def _cache_paths(root):
+    cache = C.project_paths(root)["cache"]
+    tiles = os.path.join(cache, "tiles")
+    return tiles, os.path.join(tiles, "version.json"), os.path.join(cache, "worldmaps.json")
 
 
-def _write_worldmaps(cfg, available):
-    wms = P.load_worldmaps(P.game_paths(cfg)["worldmaps_data"])
+def _worldmaps_json(game, zooms):
+    wms = P.load_worldmaps(game["worldmaps_data"])
     out = {}
-    for wid, wm in sorted(wms.items()):
-        if wid not in available:
+    for wid in sorted(zooms):
+        wm = wms.get(wid)
+        if wm is None:
             continue
-        zooms = sorted(available[wid], key=float)
         out[str(wid)] = {
             "id": wid,
-            "origineX": wm["origineX"], "origineY": wm["origineY"],
-            "mapWidth": wm["mapWidth"], "mapHeight": wm["mapHeight"],
-            "totalWidth": wm["totalWidth"], "totalHeight": wm["totalHeight"],
-            "zooms": [{"zoom": z, "escala": float(z),
-                       "cols": math.ceil(round(wm["totalWidth"] * float(z)) / P.TILE)} for z in zooms],
+            **{k: wm[k] for k in ("origineX", "origineY", "mapWidth", "mapHeight", "totalWidth", "totalHeight")},
+            "zooms": [{"zoom": z, "escala": float(z), "cols": C.tile_cols(wm["totalWidth"], float(z))}
+                      for z in zooms[wid]],
         }
-    tmp = WORLDMAPS + ".tmp"
-    json.dump(out, open(tmp, "w"), indent=1)
-    os.replace(tmp, WORLDMAPS)
+    return out
 
 
-def ensure_tiles(log=print):
+def ensure_tiles(root=C.HERE, log=print):
     """Devuelve la carpeta cache/tiles, extrayendo las teselas si faltan o estan desfasadas."""
-    cfg = P.load_config()
-    state = P.ensure_backup(cfg, log)
-    sha = state["original_sha"]
-    if os.path.exists(VERSION) and os.path.exists(WORLDMAPS):
-        if json.load(open(VERSION)).get("original_sha") == sha:
-            return TILES
+    tiles_dir, version_path, wm_path = _cache_paths(root)
+    cfg = C.load_config(root)
+    sha = P.ensure_backup(root, cfg, log)["original_sha"]
+    if os.path.exists(version_path) and os.path.exists(wm_path) \
+            and C.read_json(version_path).get("original_sha") == sha:
+        return tiles_dir
 
-    log("Extrayendo las imagenes del mapa (solo la primera vez, tarda unos minutos)...")
-    b_bundle = os.path.join(P.BACKUP, "worldmap_assets_.bundle")
-    cat = open(os.path.join(P.BACKUP, "catalog_1.0.bin"), "rb").read()
-    index = P.build_index(cat)
-    env = UnityPy.load(b_bundle)
-    available = {}
-    n = 0
-    for guid, obj in env.container.items():
-        path = index.get(guid)
-        if not path or obj.type.name != "Texture2D":
-            continue
-        _, wid, zoom, name = path.split("/")
-        dst = os.path.join(TILES, wid, zoom, name)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        t = obj.read()
-        sd = t.m_StreamData
-        res = env.file.files[sd.path.split("/")[-1]]
-        raw = bytes(res.bytes[sd.offset: sd.offset + sd.size])
-        img = Image.frombytes("RGBA", (t.m_Width, t.m_Height), raw, "bcn", 7).transpose(Image.FLIP_TOP_BOTTOM)
-        img.convert("RGB").save(dst, quality=88)
-        available.setdefault(int(wid), set()).add(zoom)
-        n += 1
-        if n % 100 == 0:
-            log(f"  {n} imagenes...")
-    _write_worldmaps(cfg, available)
-    json.dump({"original_sha": sha, "teselas": n}, open(VERSION, "w"))
-    log(f"  {n} imagenes extraidas.")
-    return TILES
+    log("Extrayendo las imágenes del mapa (solo la primera vez, tarda unos minutos)...")
+    backup = C.project_paths(root)["backup"]
+    index = P.build_index(C.read_bytes(os.path.join(backup, C.CATALOG_NAME)))
+    with P.WorldmapBundle(os.path.join(backup, C.BUNDLE_NAME), index) as bundle:
+        total = len(bundle.tex)
+        for n, path in enumerate(bundle.tex, 1):
+            dst = os.path.join(tiles_dir, *path.split("/")[1:])
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            bundle.decode(path)[1].convert("RGB").save(dst, quality=88)
+            if n % 100 == 0:
+                log(f"  {n} imágenes...")
+    C.write_json_atomic(wm_path, _worldmaps_json(C.game_paths(cfg), P.zooms_from_index(index)))
+    # version.json va al final: si se corta, la proxima vez se extrae de nuevo
+    C.write_json_atomic(version_path, {"original_sha": sha, "teselas": total})
+    log(f"  {total} imágenes extraídas.")
+    return tiles_dir
 
 
 if __name__ == "__main__":
-    ensure_tiles()
+    try:
+        ensure_tiles()
+    except (C.Aborto, ValueError) as e:
+        print(e)
+        raise SystemExit(1)
