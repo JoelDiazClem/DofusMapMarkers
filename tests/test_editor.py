@@ -20,8 +20,9 @@ import parchear as P
 CFG = {
     "carpeta_juego": "C:/x",
     "tamano_por_defecto": 26,
-    "tipos": {"t1": {"nombre": "Zaap", "forma": "circulo", "color": "#e8302a", "texto": "Z"}},
-    "iconos": [{"x": 5, "y": -18, "mapa": 1, "tipo": "t1"}],
+    "iconos": [{"x": 5, "y": -18, "mapa": 1, "nombre": "Zaap", "visible": True,
+                "forma": "circulo", "color": "#e8302a", "texto": "Z"}],
+    "capas": [], "capas_ocultas": [], "estilos_capas": {},
 }
 
 
@@ -55,7 +56,7 @@ def test_get_datos(server):
     st, ct, body = req(url + "/api/datos")
     assert st == 200
     d = json.loads(body)
-    assert d["config"]["tipos"]["t1"]["nombre"] == "Zaap"
+    assert d["config"]["iconos"][0]["nombre"] == "Zaap" and "tipos" not in d["config"]
     assert "1" in d["worldmaps"]
     assert d["imagenes"] == []
 
@@ -73,7 +74,7 @@ def test_put_datos_atomic(server):
 
 def test_icono_png(server):
     url, _ = server
-    q = urllib.parse.urlencode({"estilo": json.dumps(CFG["tipos"]["t1"]), "tamano": 26})
+    q = urllib.parse.urlencode({"estilo": json.dumps(C.icon_style(CFG["iconos"][0])), "tamano": 26})
     st, ct, body = req(url + "/api/icono.png?" + q)
     assert st == 200
     assert ct == "image/png"
@@ -309,3 +310,31 @@ def test_capas_while_preparing_or_failed(server):
         assert st == 503 and json.loads(body)["error"] == "No puedo leer los mapas"
     finally:
         srv_state.update(preparando=False, error=None)
+
+
+def _game_icon(url, estilo, tamano=40):
+    q = urllib.parse.urlencode({"estilo": json.dumps(estilo), "tamano": tamano})
+    st, _, body = req(url + "/api/icono.png?" + q)
+    return st, Image.open(io.BytesIO(body))
+
+
+def test_icono_game_icon_resized(server):
+    url, root = server
+    (root / "cache" / "iconos_juego").mkdir()
+    Image.new("RGBA", (4, 4), (255, 0, 0, 255)).save(root / "cache" / "iconos_juego" / "9.png")
+    st, im = _game_icon(url, {"imagen": "9.png", "juego": True})
+    assert st == 200 and im.size == (40, 40) and im.getpixel((20, 20))[:3] == (255, 0, 0)
+
+
+def test_icono_game_icon_traversal(server):
+    url, _ = server
+    st, im = _game_icon(url, {"imagen": "../iconos.json", "juego": True})
+    assert st == 200 and im.size == (1, 1)
+
+
+def test_put_keeps_layer_styles(server):
+    url, root = server
+    cfg = {**CFG, "estilos_capas": {"pesca": {"forma": "ninguna", "texto": "~", "color": "#0000ff"}}}
+    st, _, _ = req(url + "/api/datos", "PUT", cfg)
+    assert st == 200
+    assert json.loads((root / "iconos.json").read_text(encoding="utf-8"))["estilos_capas"] == cfg["estilos_capas"]

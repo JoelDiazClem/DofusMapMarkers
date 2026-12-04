@@ -76,7 +76,7 @@ def make_server(root, port):
                 capas = C.read_json(os.path.join(pp["cache"], "capas.json"))
                 keys = ([f"recurso:{r}" for r in capas["recursos"]] + ["pesca"]
                         + [f"categoria:{c['id']}" for c in capas["categorias"]])
-                estilos = {k: st for k in keys if (st := C.layer_style(k, capas))}
+                estilos = {k: st for k in keys if (st := C.default_layer_style(k, capas))}   # el editor aplica estilos_capas
             except (OSError, ValueError, KeyError, TypeError):
                 return self._send(503, {"error": "Las capas no están preparadas. Cierra el editor y vuelve a abrirlo."})
             self._send(200, {"capas": capas, "estilos": estilos})
@@ -109,7 +109,8 @@ def make_server(root, port):
                     raise ValueError("estilo")
             except (ValueError, TypeError):
                 return self._send(400, {"error": "parámetros no válidos"})
-            img = C.render_icon(style, size, pp["imagenes"]) or Image.new("RGBA", (1, 1))
+            img = (C.render_icon(style, size, pp["imagenes"], os.path.join(pp["cache"], "iconos_juego"))
+                   or Image.new("RGBA", (1, 1)))
             buf = io.BytesIO()
             img.save(buf, "PNG")
             # la URL cambia con el estilo, asi que el navegador puede guardarla
