@@ -1,33 +1,8 @@
 {
   "carpeta_juego": "C:/Users/19lil/AppData/Local/Ankama/Dofus-dofus3",
   "tamano_por_defecto": 26,
-  "iconos": [
-    {
-      "x": 5,
-      "y": -18,
-      "mapa": 1,
-      "tipo": "t1"
-    },
-    {
-      "x": 0,
-      "y": 0,
-      "mapa": 1,
-      "tipo": "t2"
-    }
-  ],
-  "tipos": {
-    "t1": {
-      "nombre": "prueba: zaap de Astrub",
-      "forma": "circulo",
-      "color": "#e8302a",
-      "texto": "Z"
-    },
-    "t2": {
-      "nombre": "prueba: [0,0]",
-      "forma": "estrella",
-      "color": "#f5c518"
-    }
-  },
+  "iconos": [],
   "capas": [],
-  "capas_ocultas": []
+  "capas_ocultas": [],
+  "estilos_capas": {}
 }
