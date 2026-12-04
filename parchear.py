@@ -310,12 +310,12 @@ def fmt_zoom(z):
 
 
 def _run(preview, log):
+    if not preview and dofus_running():
+        raise Aborto("Dofus esta abierto. Cierra todas las ventanas del juego y vuelve a intentarlo.")
     cfg = load_config()
     if migrate_config(cfg):
         save_config(cfg)
     paths = game_paths(cfg)
-    if not preview and dofus_running():
-        raise Aborto("Dofus esta abierto. Cierra todas las ventanas del juego y vuelve a intentarlo.")
 
     state = ensure_backup(cfg, log)
     b_bundle = os.path.join(BACKUP, "worldmap_assets_.bundle")
