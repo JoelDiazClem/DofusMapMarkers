@@ -152,6 +152,8 @@ def migrate_config(cfg):
     """Lleva cualquier configuracion antigua al modelo actual sin perder datos. True si cambio algo."""
     before = json.dumps(cfg, sort_keys=True)
     cfg.setdefault("tamano_por_defecto", DEFAULT_SIZE)
+    cfg.setdefault("capas", [])
+    cfg.setdefault("capas_ocultas", [])
     tipos = cfg.setdefault("tipos", {})
     for icon in cfg.setdefault("iconos", []):
         icon.setdefault("mapa", 1)
@@ -191,6 +193,10 @@ def validate_config(cfg):
             raise ValueError(f"el tipo «{tid}» no es un objeto")
         if "tamano" in t and not is_int(t["tamano"]):
             raise ValueError(f"el tamaño del tipo «{t.get('nombre', tid)}» debe ser un número entero")
+    for k in ("capas", "capas_ocultas"):
+        v = cfg.get(k, [])
+        if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+            raise ValueError(f"en iconos.json, «{k}» debe ser una lista de textos")
     for i in cfg["iconos"]:
         if not (is_int(i.get("x")) and is_int(i.get("y")) and is_int(i.get("mapa", 1))):
             raise ValueError("hay un icono cuyas coordenadas o mapa no son números enteros")

@@ -198,3 +198,18 @@ def test_oserror_message_names_the_file():
     e = PermissionError(32, "El proceso no tiene acceso", "C:/juego/worldmap_assets_.bundle")
     msg = C.mensaje_oserror(e)
     assert "worldmap_assets_.bundle" in msg and "Dofus" in msg
+
+
+def test_migrate_adds_empty_layers():
+    cfg = {"carpeta_juego": "x", "tipos": {}, "iconos": []}
+    assert C.migrate_config(cfg) is True
+    assert cfg["capas"] == [] and cfg["capas_ocultas"] == []
+
+
+def test_validate_rejects_layers_that_are_not_string_lists():
+    base = {"carpeta_juego": "x", "tipos": {}, "iconos": [], "capas_ocultas": []}
+    for bad in ("recurso:1", [1], None):
+        with pytest.raises(ValueError, match="capas"):
+            C.validate_config({**base, "capas": bad})
+    with pytest.raises(ValueError, match="capas"):
+        C.validate_config({**base, "capas": [], "capas_ocultas": [2]})
