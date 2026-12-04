@@ -67,3 +67,5 @@ quita sus iconos.
 - Puerto 8765, solo accesible desde tu PC.
 - Imágenes PNG propias: se eligen de la carpeta `imagenes/` de la herramienta.
 - Guardado automático en cada cambio (sin botón «Guardar»).
+
+> Desde el diseño del panel único (`docs/diseno-panel-unico.md`) ya no hay tipos ni pestañas: cada marcador tiene su propio aspecto y el editor es un solo panel.
