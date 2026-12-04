@@ -365,3 +365,13 @@ def test_marker_without_background_or_char_takes_no_slot():
     e = C.cell_entries({"iconos": [bad, ok]}, None, 1)
     assert [x["nombre"] for x in e[(0, 0)]] == ["bien"]
     assert C.drawable({"forma": "ninguna"}) is False and C.drawable({"forma": "ninguna", "texto": "7"}) is True
+
+
+def test_load_config_creates_it_from_the_example(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", "C:/LA")
+    (tmp_path / "iconos.ejemplo.json").write_text(json.dumps(
+        {"carpeta_juego": "", "tamano_por_defecto": 26, "iconos": [], "capas": [], "capas_ocultas": [], "estilos_capas": {}}))
+    cfg = C.load_config(str(tmp_path))
+    assert cfg["carpeta_juego"] == os.path.join("C:/LA", "Ankama", "Dofus-dofus3") and cfg["iconos"] == []
+    assert json.loads((tmp_path / "iconos.json").read_text(encoding="utf-8")) == cfg
+    assert not (tmp_path / "iconos.antes-de-migrar.json").exists()

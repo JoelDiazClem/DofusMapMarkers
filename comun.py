@@ -220,12 +220,19 @@ def validate_config(cfg):
 
 
 def load_config(root):
-    """Lee, migra (guardando si hizo falta) y valida iconos.json."""
+    """Lee, migra (guardando si hizo falta) y valida iconos.json. Si no existe, lo crea desde iconos.ejemplo.json."""
     path = project_paths(root)["config"]
+    example = os.path.join(root, "iconos.ejemplo.json")
+    if not os.path.exists(path) and os.path.exists(example):
+        # iconos.json es personal (no se sube al repositorio): se parte del ejemplo con la carpeta habitual del juego
+        cfg = read_json(example)
+        cfg["carpeta_juego"] = cfg.get("carpeta_juego") or os.path.join(
+            os.environ.get("LOCALAPPDATA", ""), "Ankama", "Dofus-dofus3")
+        write_json_atomic(path, cfg)
     try:
         cfg = read_json(path)
     except ValueError as e:
-        raise ValueError(f"iconos.json no es válido ({e}). Corrígelo o recupéralo con git.") from e
+        raise ValueError(f"iconos.json no es válido ({e}). Corrígelo; si lo borras, se crea uno vacío (perderías tus marcadores).") from e
     check_shape(cfg)
     original = json.loads(json.dumps(cfg))
     if migrate_config(cfg):

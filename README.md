@@ -36,8 +36,9 @@ Los recursos de minas (mapas sin mapamundi propio) se pintan en el Mundo de los 
 ## Puesta en marcha
 
 1. Clona el repositorio.
-2. En `iconos.json`, pon en `carpeta_juego` la carpeta donde está instalado Dofus 3
-   (la que contiene `Dofus_Data`), por ejemplo `C:/Users/<tu usuario>/AppData/Local/Ankama/Dofus-dofus3`.
+2. La primera vez que abras el editor se crea `iconos.json` a partir de `iconos.ejemplo.json`, con la carpeta
+   habitual de Dofus 3 (`%LOCALAPPDATA%/Ankama/Dofus-dofus3`). Si tu juego está en otro sitio, cambia
+   `carpeta_juego` en `iconos.json` por la carpeta que contiene `Dofus_Data`.
 3. Abre el editor con `editor.bat` (o `python editor.py`). La primera vez extrae las imágenes del mapa y prepara
    las capas: tarda unos minutos y después es inmediato. Al actualizarse el juego se regeneran solas.
 4. Pon tus marcadores y activa las capas que quieras. Se guardan solos en `iconos.json`.
@@ -65,8 +66,9 @@ Si el launcher de Ankama actualiza o repara el juego, los iconos desaparecen: vu
 | `teselas.py` | Extrae las imágenes del mapa para el editor |
 | `capas.py`, `juego.py`, `deduccion.py` | Leen los datos del juego y deducen las posiciones de los recursos |
 | `comun.py` | Configuración, geometría del mapa y dibujo de iconos (compartido) |
-| `iconos.json` | Tus marcadores, capas activas y aspectos |
+| `iconos.json` | Tus marcadores, capas activas y aspectos (personal: no se sube al repositorio) |
+| `iconos.ejemplo.json` | Punto de partida de `iconos.json` |
 | `docs/` | Diseños y planes de cada parte |
 
-Se generan en local y no se suben: `copia_original/` (copia de los archivos originales del juego),
+Se generan en local y no se suben: `iconos.json`, `copia_original/` (copia de los archivos originales del juego),
 `cache/` (imágenes y capas), `vista_previa/` y `estado.json`.
