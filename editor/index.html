@@ -46,6 +46,10 @@
   .err:empty { display:none; }
   .ficha { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:4px 12px 12px; margin:6px 0 10px; }
   .ficha .line { display:flex; gap:8px; }
+  .paleta { display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; }
+  .paleta button { width:26px; height:26px; padding:0; border:1px solid var(--edge); border-radius:5px; }
+  .paleta button:hover { transform:scale(1.1); }
+  .paleta button[aria-pressed=true] { outline:2px solid var(--accent); outline-offset:1px; }
   h2 { font-size:15px; margin:0 0 10px; }
   h3 { font-size:13px; color:var(--muted); margin:16px 0 6px; font-weight:600; }
   .muted { color:var(--muted); }
@@ -81,6 +85,7 @@
     button, select, input[type=text], input[type=color] { min-height:44px; }
     input[type=color] { width:56px; }
     input[type=range] { height:44px; }
+    .paleta button { width:44px; height:44px; }
     .row { min-height:44px; }
     summary { min-height:44px; display:flex; align-items:center; gap:6px; }
   }
@@ -145,10 +150,11 @@ async function load() {
   catch (e) { setEstado("No puedo conectar con el editor. ¿Está abierta su ventana?", true); $("cargando").firstChild.textContent = "Sin conexión con el editor."; return; }
   if (!r.ok) { setEstado(d.error || "Error al cargar los datos", true); $("cargando").firstChild.textContent = d.error || "Error al cargar los datos."; return; }
   D = d; version = d.version;
+  D.config.estilos_capas = D.config.estilos_capas || {};   // un servidor antiguo puede no enviarlo
   const sel = $("selMapa");
   for (const id of Object.keys(D.worldmaps).sort((a, b) => a - b)) {
     const o = document.createElement("option");
-    o.value = id; o.textContent = id === "1" ? "Mundo de los Doce" : "Mapa " + id;
+    o.value = id; o.textContent = D.worldmaps[id].nombre || "Mapa " + id;
     sel.appendChild(o);
   }
   sel.value = wmId;
@@ -426,6 +432,9 @@ function renderSide() { renderCasilla(); renderCapas(); renderMarcadores(); }
 let editing = null;          // {kind: "marcador", idx} | {kind: "capa", key} | null
 let copiando = null;         // índice del marcador que se está copiando a otra casilla
 const ASCII = /^[!-~]{0,2}$/;
+const PALETA = [["#e8302a","rojo"],["#ff7a1a","naranja"],["#ffd000","amarillo"],["#a6e22e","lima"],["#2fae5a","verde"],
+  ["#1f6f3a","verde oscuro"],["#1fb5b0","turquesa"],["#4fc3f7","celeste"],["#3a8ee8","azul"],["#2a3fb8","azul oscuro"],
+  ["#9b59d0","morado"],["#e04f9a","rosa"],["#8c5a2b","marrón"],["#ffffff","blanco"],["#9aa0ab","gris"],["#141414","negro"]];
 const FONDOS = [["ninguna","Ninguno (solo el carácter)"],["circulo","Círculo"],["cuadrado","Cuadrado"],["rombo","Rombo"],["estrella","Estrella"]];
 function fondoOf(st) { return st.juego ? "juego" : st.imagen ? "imagen" : (st.forma || "circulo"); }
 function fichaHTML(st, { nombre, recurso, capa }) {
@@ -442,6 +451,8 @@ function fichaHTML(st, { nombre, recurso, capa }) {
     <div id="fTrazo" class="line"><div><label for="fColor">Color</label><input type="color" id="fColor" value="${esc(st.color || "#e8302a")}"></div>
       <div style="flex:1"><label for="fTexto">Carácter (hasta 2)</label><input type="text" id="fTexto" maxlength="2" autocomplete="off"
         aria-describedby="fErr" value="${esc(st.texto || "")}"></div></div>
+    <div class="paleta" id="fPaleta" role="group" aria-label="Colores rápidos">${PALETA.map(([c, n]) =>
+      `<button type="button" data-color="${c}" aria-label="${n}" title="${n}" aria-pressed="${(st.color || "").toLowerCase() === c}" style="background:${c}"></button>`).join("")}</div>
     <p id="fErr" class="err" aria-live="polite"></p>
     <label for="fTam">Tamaño: <span id="fTamV">${tam}</span> px</label>
     <input type="range" id="fTam" min="${D.limites.tamano_min}" max="${D.limites.tamano_max}" value="${tam}" style="width:100%">
@@ -465,7 +476,8 @@ function readFicha(prev) {
 function bindFicha(prev, apply, reset, rename) {
   const sync = () => {
     const f = $("fFondo").value;
-    $("fImagenBox").hidden = f !== "imagen"; $("fTrazo").hidden = f === "juego" || f === "imagen";
+    $("fImagenBox").hidden = f !== "imagen"; $("fTrazo").hidden = $("fPaleta").hidden = f === "juego" || f === "imagen";
+    $("fPaleta").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.color === $("fColor").value.toLowerCase()));
   };
   const upd = () => {
     sync(); $("fTamV").textContent = $("fTam").value;
@@ -483,6 +495,7 @@ function bindFicha(prev, apply, reset, rename) {
     $(f).oninput = upd;
     $(f).onchange = refreshRows;
   }
+  $("fPaleta").querySelectorAll("button").forEach(b => b.onclick = () => { $("fColor").value = b.dataset.color; upd(); refreshRows(); });
   sync();
   $("fCerrar").onclick = () => { editing = null; refreshPanel(null); };
   if (reset) $("fReset").onclick = () => { reset(); save(); draw(); refreshPanel("fFondo"); };
@@ -564,7 +577,7 @@ function renderMarcadores() {
   const all = D.config.iconos.map((ic, idx) => ({ic, idx}))
     .sort((a, b) => a.ic.mapa - b.ic.mapa || String(a.ic.nombre).localeCompare(String(b.ic.nombre), "es"));
   let h = `<h2>Marcadores personalizados</h2>`;
-  h += all.map(({ic, idx}) => iconRow(ic, idx, "vis", `<div class="capextra"><span class="muted">[${ic.x}, ${ic.y}]${ic.mapa !== 1 ? " · mapa " + ic.mapa : ""}</span>
+  h += all.map(({ic, idx}) => iconRow(ic, idx, "vis", `<div class="capextra"><span class="muted">[${ic.x}, ${ic.y}]${ic.mapa !== 1 ? " · " + esc((D.worldmaps[ic.mapa] || {}).nombre || "mapa " + ic.mapa) : ""}</span>
       <button type="button" data-ir="${idx}" aria-label="Editar ${esc(ic.nombre)}">Editar</button></div>`)).join("")
     || `<p class="muted">Aún no hay marcadores. Elige una casilla y pulsa «Nuevo marcador aquí».</p>`;
   p.innerHTML = h;

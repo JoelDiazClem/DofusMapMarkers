@@ -5,7 +5,7 @@ import os
 import comun as C
 import parchear as P
 
-FORMATO = 2   # sube cuando cambia worldmaps.json; entonces se regenera solo ese archivo
+FORMATO = 3   # sube cuando cambia worldmaps.json; entonces se regenera solo ese archivo
 
 
 def _cache_paths(root):
@@ -14,7 +14,12 @@ def _cache_paths(root):
     return tiles, os.path.join(tiles, "version.json"), os.path.join(cache, "worldmaps.json")
 
 
-def _worldmaps_json(game, zooms):
+def _texts(cfg):
+    import juego   # nombres de los mapamundis en el idioma del juego
+    return juego.load_texts(os.path.join(juego.content_dir(cfg), "I18n", "es.bin"))
+
+
+def _worldmaps_json(game, zooms, text):
     wms = P.load_worldmaps(game["worldmaps_data"])
     out = {}
     for wid in sorted(zooms):
@@ -23,6 +28,7 @@ def _worldmaps_json(game, zooms):
             continue
         out[str(wid)] = {
             "id": wid,
+            "nombre": text(wm.get("nameId")) or f"Mapa {wid}",
             **{k: wm[k] for k in ("origineX", "origineY", "mapWidth", "mapHeight", "totalWidth", "totalHeight")},
             "zooms": [{"zoom": z, "escala": float(z), "cols": C.tile_count(wm["totalWidth"], float(z)),
                        "rows": C.tile_count(wm["totalHeight"], float(z))} for z in zooms[wid]],
@@ -39,7 +45,7 @@ def ensure_tiles(root=C.HERE, log=print):
     if version.get("original_sha") == sha and os.path.exists(wm_path):
         if version.get("formato") != FORMATO:
             index = P.build_index(C.read_bytes(os.path.join(C.project_paths(root)["backup"], C.CATALOG_NAME)))
-            C.write_json_atomic(wm_path, _worldmaps_json(C.game_paths(cfg), P.zooms_from_index(index)))
+            C.write_json_atomic(wm_path, _worldmaps_json(C.game_paths(cfg), P.zooms_from_index(index), _texts(cfg)))
             C.write_json_atomic(version_path, {**version, "formato": FORMATO})
         return tiles_dir
 
@@ -54,7 +60,7 @@ def ensure_tiles(root=C.HERE, log=print):
             bundle.decode(path)[1].convert("RGB").save(dst, quality=88)
             if n % 100 == 0:
                 log(f"  {n} imágenes...")
-    C.write_json_atomic(wm_path, _worldmaps_json(C.game_paths(cfg), P.zooms_from_index(index)))
+    C.write_json_atomic(wm_path, _worldmaps_json(C.game_paths(cfg), P.zooms_from_index(index), _texts(cfg)))
     # version.json va al final: si se corta, la proxima vez se extrae de nuevo
     C.write_json_atomic(version_path, {"original_sha": sha, "teselas": total, "formato": FORMATO})
     log(f"  {total} imágenes extraídas.")
