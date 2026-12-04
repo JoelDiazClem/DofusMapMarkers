@@ -234,3 +234,23 @@ def test_other_drive_path_is_404(server):
     url, _ = server
     st, _, _ = req(url + "/tiles/D:/x.jpg")
     assert st == 404
+
+
+def test_icono_non_object_style_is_400(server):
+    url, _ = server
+    q = urllib.parse.urlencode({"estilo": "[1,2]", "tamano": 26})
+    st, _, _ = req(url + "/api/icono.png?" + q)
+    assert st == 400
+
+
+def test_datos_without_cache_is_readable_error(server):
+    url, root = server
+    os.remove(root / "cache" / "worldmaps.json")
+    st, d = raw(url + "/api/datos")
+    assert st == 500 and "editor" in d["error"]
+
+
+def test_datos_sends_size_limits(server):
+    url, _ = server
+    st, d = raw(url + "/api/datos")
+    assert d["limites"] == {"tamano_min": C.MIN_SIZE, "tamano_max": C.MAX_SIZE}

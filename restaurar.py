@@ -7,6 +7,14 @@ import comun as C
 
 def main(root=C.HERE, log=print):
     """True si el juego queda con los originales (o ya lo estaba, o se ha actualizado)."""
+    try:
+        return _restaurar(root, log)
+    except OSError as e:
+        log(C.mensaje_oserror(e))
+        return False
+
+
+def _restaurar(root, log):
     if C.dofus_running():
         log("Dofus está abierto. Ciérralo y vuelve a intentarlo.")
         return False
@@ -34,7 +42,8 @@ def main(root=C.HERE, log=print):
         if not os.path.exists(os.path.join(backup, name)):
             log(f"No hay copia de {name}; usa «Reparar» en el launcher de Ankama.")
             return False
-    for name, dst in ((C.BUNDLE_NAME, game["bundle"]), (C.CATALOG_NAME, game["catalog"])):
+    # el catalogo va primero: si se corta, el bundle sigue parcheado y la proxima vez se termina
+    for name, dst in ((C.CATALOG_NAME, game["catalog"]), (C.BUNDLE_NAME, game["bundle"])):
         C.write_bytes_atomic(dst, C.read_bytes(os.path.join(backup, name)))
     log("Originales restaurados.")
     return True

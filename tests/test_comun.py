@@ -1,6 +1,8 @@
 import copy
 import json
 import os
+import struct
+import subprocess
 import sys
 
 import pytest
@@ -17,10 +19,10 @@ def test_cell_center():
     assert C.cell_center_px(WM, 5, -18) == (6480 + 5.5 * 69.5, 4944 - 17.5 * 49.7)
 
 
-def test_tile_cols():
-    assert C.tile_cols(10000, 1.0) == 10
-    assert C.tile_cols(10000, 0.2) == 2
-    assert C.tile_cols(2463, 0.75) == 2
+def test_tile_count():
+    assert C.tile_count(10000, 1.0) == 10
+    assert C.tile_count(10000, 0.2) == 2
+    assert C.tile_count(2463, 0.75) == 2
 
 
 def test_tile_placements_single_tile():
@@ -134,3 +136,65 @@ def test_write_json_atomic_leaves_no_temp(tmp_path):
     C.write_json_atomic(str(p), {"a": 1})
     assert json.loads(p.read_text(encoding="utf-8")) == {"a": 1}
     assert os.listdir(tmp_path) == ["a.json"]
+
+
+# --- segunda ronda de revisiones
+def test_dofus_running_reads_bytes_in_any_console_encoding(monkeypatch):
+    class R:
+        stdout = '"Dofus.exe","6516","Console","1","812.000 KB"\r\n'.encode("cp850")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R())
+    assert C.dofus_running() is True
+    R.stdout = "INFORMACIÓN: no hay tareas ejecutándose".encode("cp850")
+    assert C.dofus_running() is False
+
+
+def test_crc_offset_not_found_is_a_readable_error():
+    with pytest.raises(C.Aborto):
+        C.catalog_bundle_crc_offset(b"\x00" * 64, 123456)
+
+
+def test_crc_offset_found():
+    cat = b"\x00" * 8 + struct.pack("<I", 0xDEADBEEF) + struct.pack("<I", 562947146) + b"\x00" * 8
+    assert C.catalog_bundle_crc_offset(cat, 562947146) == 8
+
+
+def test_migrate_keeps_style_when_type_was_deleted():
+    cfg = {"tipos": {}, "iconos": [{"x": 1, "y": 1, "tipo": "borrado", "forma": "rombo", "color": "#00ff00", "nota": "n"}]}
+    C.migrate_config(cfg)
+    t = cfg["tipos"][cfg["iconos"][0]["tipo"]]
+    assert t["forma"] == "rombo" and t["color"] == "#00ff00"
+
+
+def test_migrate_prefers_own_type_when_style_matches():
+    cfg = {"tipos": {"t1": {"nombre": "Zaap", "forma": "circulo", "color": "#e8302a"},
+                     "t2": {"nombre": "Banco", "forma": "circulo", "color": "#e8302a"}},
+           "iconos": [{"x": 0, "y": 0, "mapa": 1, "tipo": "t2", "color": "#e8302a"}]}
+    C.migrate_config(cfg)
+    assert cfg["iconos"][0]["tipo"] == "t2"
+
+
+@pytest.mark.parametrize("bad", [
+    [], {"iconos": "x"}, {"tipos": {}, "iconos": [1]},
+])
+def test_load_config_bad_shape_is_readable(tmp_path, bad):
+    (tmp_path / "iconos.json").write_text(json.dumps(bad))
+    with pytest.raises(ValueError):
+        C.load_config(str(tmp_path))
+    assert json.loads((tmp_path / "iconos.json").read_text()) == bad   # no se reescribe
+
+
+@pytest.mark.parametrize("bad", [
+    {"carpeta_juego": "C:/x", "tipos": {}, "iconos": [{"x": 1, "y": 1, "mapa": "1", "tipo": "t"}]},
+    {"tipos": {}, "iconos": []},
+    {"carpeta_juego": "C:/x", "tipos": {"t": "no-dict"}, "iconos": []},
+    {"carpeta_juego": "C:/x", "tipos": {"t": {"nombre": "a", "tamano": "grande"}}, "iconos": []},
+])
+def test_validate_config_rejects_bad_values(bad):
+    with pytest.raises(ValueError):
+        C.validate_config(bad)
+
+
+def test_oserror_message_names_the_file():
+    e = PermissionError(32, "El proceso no tiene acceso", "C:/juego/worldmap_assets_.bundle")
+    msg = C.mensaje_oserror(e)
+    assert "worldmap_assets_.bundle" in msg and "Dofus" in msg

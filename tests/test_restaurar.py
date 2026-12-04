@@ -77,3 +77,25 @@ def test_refuses_with_dofus_open(proyecto, monkeypatch):
     lines = []
     assert restaurar.main(str(root), lines.append) is False
     assert (wm / C.BUNDLE_NAME).read_bytes() == patched
+
+
+def test_interrupted_restore_finishes_on_second_run(proyecto, monkeypatch):
+    root, wm, orig, patched = proyecto
+    (wm / C.BUNDLE_NAME).write_bytes(patched)
+    (wm / C.CATALOG_NAME).write_bytes(b"cat-parcheado")
+    real = C.write_bytes_atomic
+    calls = []
+
+    def cut_after_first(path, data):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError(28, "No queda espacio", path)
+        real(path, data)
+
+    monkeypatch.setattr(C, "write_bytes_atomic", cut_after_first)
+    assert restaurar.main(str(root), lambda s: None) is False
+    monkeypatch.setattr(C, "write_bytes_atomic", real)
+    lines = []
+    assert restaurar.main(str(root), lines.append) is True
+    assert (wm / C.BUNDLE_NAME).read_bytes() == orig
+    assert (wm / C.CATALOG_NAME).read_bytes() == b"cat-original"

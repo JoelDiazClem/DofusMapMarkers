@@ -30,9 +30,6 @@ import comun as C
 UnityPy.config.FALLBACK_UNITY_VERSION = "6000.3.16f1"
 warnings.filterwarnings("ignore", category=UnityVersionFallbackWarning)
 
-catalog_bundle_crc_offset = C.catalog_bundle_crc_offset
-
-
 def build_index(cat: bytes):
     """GUID interno -> 'worldmaps/<id>/<zoom>/<n>.jpg'."""
     N = len(cat)
@@ -170,7 +167,7 @@ def ensure_backup(root, cfg, log=print):
         return state
 
     crc = C.catalog_crc(C.read_bytes(game["catalog"]), os.path.getsize(game["bundle"]))
-    if not crc:
+    if crc in (None, 0):   # parcheado (CRC 0) o catalogo que no corresponde al bundle
         if have_backup:
             raise C.Aborto("Los archivos del mapa del juego están a medio parchear. Ejecuta restaurar.py "
                            "(o «Reparar» en el launcher) y vuelve a intentarlo.")
@@ -201,7 +198,7 @@ def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print):
         X, Y = C.cell_center_px(wm, icon["x"], icon["y"])
         for zk in zooms.get(icon["mapa"], []):
             escala = float(zk)
-            cols = C.tile_cols(wm["totalWidth"], escala)
+            cols = C.tile_count(wm["totalWidth"], escala)
             for path, pos in C.tile_placements(icon["mapa"], zk, escala, cols, X, Y, art.width):
                 if path in bundle.tex:
                     if path not in tiles:
@@ -222,7 +219,8 @@ def write_preview(root, tiles, log=print):
     log(f"Vista previa guardada en {out}. El juego no se ha tocado.")
 
 
-def write_game(root, game, bundle, tiles, orig_cat, crc_off, state, log=print):
+def write_game(root, game, bundle, tiles, orig_cat, orig_size, state, log=print):
+    crc_off = C.catalog_bundle_crc_offset(orig_cat, orig_size)
     log(f"Recodificando {len(tiles)} teselas en BC7...")
     for texture, img in tiles.values():
         bundle.encode(texture, img)
@@ -234,11 +232,15 @@ def write_game(root, game, bundle, tiles, orig_cat, crc_off, state, log=print):
     state["parcheado_anterior_sha"] = state.get("parcheado_sha")
     state["parcheado_sha"] = hashlib.sha256(data).hexdigest()
     C.save_state(root, state)
-    C.write_bytes_atomic(game["bundle"], data)
     cat = bytearray(orig_cat)
     struct.pack_into("<I", cat, crc_off, 0)              # sin comprobacion de CRC
     struct.pack_into("<I", cat, crc_off + 4, len(data))  # nuevo tamano
-    C.write_bytes_atomic(game["catalog"], bytes(cat))
+    try:
+        C.write_bytes_atomic(game["bundle"], data)
+        C.write_bytes_atomic(game["catalog"], bytes(cat))
+    except OSError as e:
+        raise C.Aborto(C.mensaje_oserror(e) + " El juego puede haber quedado a medio parchear: "
+                       "ejecuta restaurar.py antes de abrir Dofus.") from e
 
 
 def ejecutar(root=C.HERE, preview=False, log=print, config_lock=None):
@@ -252,7 +254,6 @@ def ejecutar(root=C.HERE, preview=False, log=print, config_lock=None):
         state = ensure_backup(root, cfg, log)
         b_bundle = os.path.join(pp["backup"], C.BUNDLE_NAME)
         orig_cat = C.read_bytes(os.path.join(pp["backup"], C.CATALOG_NAME))
-        crc_off = C.catalog_bundle_crc_offset(orig_cat, os.path.getsize(b_bundle))
 
         log("Leyendo catálogo y datos de mapas...")
         index = build_index(orig_cat)
@@ -263,11 +264,14 @@ def ejecutar(root=C.HERE, preview=False, log=print, config_lock=None):
             if preview:
                 write_preview(root, tiles, log)
                 return True
-            write_game(root, game, bundle, tiles, orig_cat, crc_off, state, log)
+            write_game(root, game, bundle, tiles, orig_cat, os.path.getsize(b_bundle), state, log)
         log(f"Listo: {applied} iconos aplicados. Abre Dofus para verlos.")
         return True
     except (C.Aborto, ValueError) as e:
         log(str(e))
+        return False
+    except OSError as e:
+        log(C.mensaje_oserror(e))
         return False
 
 

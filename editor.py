@@ -77,14 +77,20 @@ def make_server(root, port):
                     cfg, ver = C.load_config(root), version()
             except ValueError as e:
                 return self._send(500, {"error": str(e)})
-            self._send(200, {"config": cfg, "version": ver, "imagenes": imgs,
-                             "worldmaps": C.read_json(os.path.join(pp["cache"], "worldmaps.json"))})
+            try:
+                worldmaps = C.read_json(os.path.join(pp["cache"], "worldmaps.json"))
+            except (OSError, ValueError):
+                return self._send(500, {"error": "Faltan los datos del mapa. Cierra el editor y vuelve a abrirlo."})
+            self._send(200, {"config": cfg, "version": ver, "imagenes": imgs, "worldmaps": worldmaps,
+                             "limites": {"tamano_min": C.MIN_SIZE, "tamano_max": C.MAX_SIZE}})
 
         def _icono(self, query):
             q = urllib.parse.parse_qs(query)
             try:
                 style = json.loads(q.get("estilo", ["{}"])[0])
                 size = int(q.get("tamano", [str(C.DEFAULT_SIZE)])[0])
+                if not isinstance(style, dict):
+                    raise ValueError("estilo")
             except (ValueError, TypeError):
                 return self._send(400, {"error": "parámetros no válidos"})
             img = C.render_icon(style, size, pp["imagenes"]) or Image.new("RGBA", (1, 1))
@@ -159,19 +165,19 @@ def make_server(root, port):
     return Server(("127.0.0.1", port), Handler)
 
 
-def main():
+def main(root=C.HERE):
     url = f"http://127.0.0.1:{PORT}"
     try:
-        srv = make_server(C.HERE, PORT)
+        srv = make_server(root, PORT)
     except OSError:
         print(f"El editor ya está abierto: {url}")
         webbrowser.open(url)
         return
     try:
         import teselas  # carga UnityPy; solo hace falta al arrancar
-        teselas.ensure_tiles()
-    except (C.Aborto, ValueError) as e:
-        print(f"No puedo preparar el mapa: {e}")
+        teselas.ensure_tiles(root)
+    except (C.Aborto, ValueError, OSError) as e:
+        print("No puedo preparar el mapa:", C.mensaje_oserror(e) if isinstance(e, OSError) else e)
         input("Pulsa Intro para cerrar.")
         return
     print(f"Editor en {url}  (cierra esta ventana para salir)")

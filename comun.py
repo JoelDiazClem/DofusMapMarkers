@@ -113,8 +113,21 @@ def catalog_crc(cat, bundle_size):
 
 
 def dofus_running():
-    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Dofus.exe"], capture_output=True, text=True).stdout
-    return "Dofus.exe" in out
+    # se comparan bytes: tasklist escribe en la pagina de codigos de la consola, no en UTF-8
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Dofus.exe", "/NH", "/FO", "CSV"],
+                         capture_output=True).stdout or b""
+    return b'"Dofus.exe"' in out
+
+
+def mensaje_oserror(e):
+    """Mensaje en español para un error de disco, con el archivo afectado."""
+    archivo = os.path.basename(str(e.filename)) if getattr(e, "filename", None) else "un archivo"
+    if isinstance(e, FileNotFoundError):
+        return f"No encuentro {archivo}. Revisa que «carpeta_juego» en iconos.json apunte a tu instalación de Dofus 3."
+    if isinstance(e, PermissionError):
+        return (f"No puedo escribir {archivo}: otro programa lo está usando (Dofus, el launcher o el antivirus). "
+                "Ciérralo y vuelve a intentarlo.")
+    return f"Error de disco con {archivo}: {e.strerror or e}."
 
 
 # Un icono es {x, y, mapa, tipo} (mas una nota opcional); su aspecto es el de su tipo.
@@ -146,20 +159,41 @@ def migrate_config(cfg):
         tipo = tipos.get(icon.get("tipo"))
         if tipo is not None and style:
             # un estilo propio sobre un tipo se convierte en una variante de ese tipo
-            merged = {**{k: v for k, v in tipo.items() if k != "nombre"}, **style}
-            icon["tipo"] = _type_for_style(tipos, merged, f"{tipo['nombre']} (variante)")
-        elif "tipo" not in icon:
+            own = {k: v for k, v in tipo.items() if k != "nombre"}
+            merged = {**own, **style}
+            if merged != own:
+                icon["tipo"] = _type_for_style(tipos, merged, f"{tipo['nombre']} (variante)")
+        elif tipo is None and (style or "tipo" not in icon):
             icon["tipo"] = _type_for_style(tipos, style or dict(DEFAULT_STYLE), icon.get("nota"))
     return json.dumps(cfg, sort_keys=True) != before
 
 
+def check_shape(cfg):
+    """Comprobacion minima antes de migrar: que sea un objeto con una lista de iconos que son objetos."""
+    if not isinstance(cfg, dict):
+        raise ValueError("iconos.json debe ser un objeto JSON ({...}).")
+    if not isinstance(cfg.get("iconos", []), list) or not isinstance(cfg.get("tipos", {}), dict):
+        raise ValueError("En iconos.json, «iconos» debe ser una lista y «tipos» un objeto.")
+    if not all(isinstance(i, dict) for i in cfg.get("iconos", [])):
+        raise ValueError("En iconos.json, cada icono debe ser un objeto {x, y, mapa, tipo}.")
+
+
 def validate_config(cfg):
     """Lanza ValueError con un mensaje legible si la configuracion no tiene la forma esperada."""
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("tipos"), dict) or not isinstance(cfg.get("iconos"), list):
-        raise ValueError("faltan 'tipos' o 'iconos'")
+    check_shape(cfg)
+    if "tipos" not in cfg or "iconos" not in cfg:
+        raise ValueError("faltan «tipos» o «iconos» en iconos.json")
+    if not isinstance(cfg.get("carpeta_juego"), str):
+        raise ValueError("falta «carpeta_juego» (la carpeta de Dofus 3) en iconos.json")
+    is_int = lambda v: type(v) is int
+    for tid, t in cfg["tipos"].items():
+        if not isinstance(t, dict):
+            raise ValueError(f"el tipo «{tid}» no es un objeto")
+        if "tamano" in t and not is_int(t["tamano"]):
+            raise ValueError(f"el tamaño del tipo «{t.get('nombre', tid)}» debe ser un número entero")
     for i in cfg["iconos"]:
-        if not (isinstance(i, dict) and type(i.get("x")) is int and type(i.get("y")) is int):
-            raise ValueError("hay un icono sin coordenadas x, y enteras")
+        if not (is_int(i.get("x")) and is_int(i.get("y")) and is_int(i.get("mapa", 1))):
+            raise ValueError("hay un icono cuyas coordenadas o mapa no son números enteros")
 
 
 def load_config(root):
@@ -169,6 +203,7 @@ def load_config(root):
         cfg = read_json(path)
     except ValueError as e:
         raise ValueError(f"iconos.json no es válido ({e}). Corrígelo o recupéralo con git.") from e
+    check_shape(cfg)
     if migrate_config(cfg):
         write_json_atomic(path, cfg)
     validate_config(cfg)
@@ -186,8 +221,8 @@ def cell_center_px(wm, x, y):
             wm["origineY"] + (y + 0.5) * wm["mapHeight"])
 
 
-def tile_cols(total_width, escala):
-    return math.ceil(round(total_width * escala) / TILE)
+def tile_count(length, escala):
+    return math.ceil(round(length * escala) / TILE)
 
 
 def tile_placements(wm_id, zoom_key, escala, cols, X, Y, size):

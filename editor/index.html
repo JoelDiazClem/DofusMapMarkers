@@ -18,7 +18,7 @@
   #estado { color:var(--muted); font-size:13px; }
   #estado.err { color:var(--danger); }
   select,input,button { font:inherit; color:var(--text); background:var(--field); border:1px solid var(--edge); border-radius:6px; padding:5px 8px; }
-  button, select, input[type=color], input[type=range] { cursor:pointer; }
+  button, select, label[for], input[type=color], input[type=range] { cursor:pointer; }
   button:hover, select:hover { background:var(--field-hi); }
   button:active { background:var(--field-hi); transform:translateY(1px); }
   button:disabled { opacity:.55; cursor:not-allowed; transform:none; }
@@ -29,10 +29,14 @@
   main { position:relative; overflow:hidden; cursor:grab; min-height:0; }
   main.drag { cursor:grabbing; }
   canvas { display:block; width:100%; height:100%; }
-  canvas:focus-visible { outline-offset:-3px; }
+  /* el foco del mapa se dibuja dentro del canvas con un halo oscuro (ver drawFocus), visible sobre cualquier zona del mapa */
+  canvas:focus-visible { outline:none; }
   #coord { position:absolute; left:10px; bottom:10px; background:rgba(0,0,0,.75); padding:3px 8px; border-radius:5px; font-variant-numeric:tabular-nums; pointer-events:none; }
   #coord:empty { display:none; }
-  #cargando { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); pointer-events:none; }
+  #cargando { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  #cargando span { background:var(--panel); color:var(--text); padding:6px 12px; border-radius:6px; }
+  #ayuda { position:absolute; left:10px; top:10px; background:var(--panel); border:1px solid var(--edge); padding:4px 10px; border-radius:6px; font-size:13px; pointer-events:none; }
+  #ayuda[hidden] { display:none; }
   #cargando[hidden] { display:none; }
   aside { background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
   .tabs { display:flex; border-bottom:1px solid var(--line); }
@@ -60,7 +64,9 @@
     #app { grid-template-columns:1fr; grid-template-rows:auto 55vh 1fr; }
     header { grid-column:1; }
     aside { border-left:0; border-top:1px solid var(--line); }
-    button, select, input[type=text] { min-height:44px; }
+    button, select, input[type=text], input[type=color] { min-height:44px; }
+    input[type=color] { width:56px; }
+    input[type=range] { height:44px; }
     .row { min-height:44px; }
   }
 </style>
@@ -78,7 +84,8 @@
   <main id="mapa">
     <canvas id="cv" tabindex="0" role="application" aria-roledescription="mapa"
             aria-label="Mapa. Flechas: elegir casilla. Más y menos: zoom. Intro: ir al panel de la casilla."></canvas>
-    <div id="cargando">Cargando el mapa…</div>
+    <div id="cargando"><span>Cargando el mapa…</span></div>
+    <div id="ayuda" hidden>Flechas: elegir casilla · + y −: zoom · Intro: ir al panel</div>
     <div id="coord" aria-hidden="true"></div>
     <div id="log" hidden aria-live="polite"><button class="x" type="button" id="logCerrar">Cerrar</button><div id="logTxt"></div></div>
   </main>
@@ -109,8 +116,8 @@ async function load() {
   setEstado("Cargando datos…");
   let r, d;
   try { r = await fetch("/api/datos"); d = await r.json(); }
-  catch (e) { setEstado("No puedo conectar con el editor. ¿Está abierta su ventana?", true); $("cargando").textContent = "Sin conexión con el editor."; return; }
-  if (!r.ok) { setEstado(d.error || "Error al cargar los datos", true); $("cargando").textContent = d.error || "Error al cargar los datos."; return; }
+  catch (e) { setEstado("No puedo conectar con el editor. ¿Está abierta su ventana?", true); $("cargando").firstChild.textContent = "Sin conexión con el editor."; return; }
+  if (!r.ok) { setEstado(d.error || "Error al cargar los datos", true); $("cargando").firstChild.textContent = d.error || "Error al cargar los datos."; return; }
   D = d; version = d.version;
   const sel = $("selMapa");
   for (const id of Object.keys(D.worldmaps).sort((a, b) => a - b)) {
@@ -127,6 +134,7 @@ async function load() {
 let saveTimer = null, saveChain = Promise.resolve(true);
 async function doSave() {
   if (conflicto) return false;
+  saving = true;
   try {
     const r = await fetch("/api/datos", { method: "PUT", body: JSON.stringify(D.config),
       headers: {"Content-Type": "application/json", "If-Match": version} });
@@ -135,6 +143,7 @@ async function doSave() {
     if (!r.ok) throw new Error(d.error || r.status);
     version = d.version; setEstado("Guardado"); return true;
   } catch (e) { setEstado("No se ha podido guardar: " + e.message, true); return false; }
+  finally { saving = false; }
 }
 function saveNow() { clearTimeout(saveTimer); saveTimer = null; return (saveChain = saveChain.then(doSave)); }
 function save() {
@@ -143,6 +152,14 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 300);
 }
+let saving = false;
+// Si se cierra la pestaña con un cambio sin guardar, se envía igualmente y el navegador avisa.
+addEventListener("beforeunload", e => {
+  if (!D || conflicto || (!saveTimer && !saving)) return;
+  fetch("/api/datos", { method: "PUT", keepalive: true, body: JSON.stringify(D.config),
+    headers: {"Content-Type": "application/json", "If-Match": version} });
+  e.preventDefault();
+});
 function setEstado(t, err) { const e = $("estado"); e.textContent = t; e.className = err ? "err" : ""; }
 const wm = () => D.worldmaps[wmId];
 const tipos = () => D.config.tipos;
@@ -182,7 +199,7 @@ function tile(id, zoom, n) {
 }
 function drawLevel(lv) {          // devuelve cuántas teselas visibles faltan por cargar
   const r = cv.getBoundingClientRect(), z = lv.escala, span = TILE / z;
-  const rows = Math.ceil(Math.round(wm().totalHeight * z) / TILE);
+  const rows = lv.rows;
   const c0 = Math.max(0, Math.floor(view.ox / span)), c1 = Math.min(lv.cols - 1, Math.floor((view.ox + r.width / view.s) / span));
   const r0 = Math.max(0, Math.floor(view.oy / span)), r1 = Math.min(rows - 1, Math.floor((view.oy + r.height / view.s) / span));
   let pending = 0;
@@ -215,9 +232,11 @@ function draw() {
     ctx.stroke();
   }
   // casilla bajo el ratón: discontinua; seleccionada: continua en ámbar (forma, no solo color)
-  for (const [cell, color, dash] of [[hover, "rgba(255,255,255,.9)", [5, 4]], [selected, "#e8a33a", []]]) {
+  // el halo negro mantiene el marco visible sobre cualquier color del mapa (el ámbar solo no llega a 3:1)
+  for (const [cell, color, dash] of [[hover, "#ffffff", [5, 4]], [selected, "#e8a33a", []]]) {
     if (!cell) continue;
     const [px, py, w, h] = cellRect(cell.x, cell.y), [x, y] = toScreen(px, py);
+    ctx.setLineDash([]); ctx.strokeStyle = "#000"; ctx.lineWidth = 4; ctx.strokeRect(x, y, w * view.s, h * view.s);
     ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.strokeRect(x, y, w * view.s, h * view.s);
   }
   ctx.setLineDash([]);
@@ -227,10 +246,15 @@ function draw() {
   for (const list of byCell.values()) list.forEach((ic, i) => {
     const t = tipos()[ic.tipo]; if (!t) return;
     const im = iconImg(t); if (!im.complete || !im.naturalWidth) return;
-    const [x, y] = toScreen(m.origineX + (ic.x + .5) * m.mapWidth, m.origineY + (ic.y + .5) * m.mapHeight);
+    const [px, py, w, h] = cellRect(ic.x, ic.y), [x, y] = toScreen(px + w / 2, py + h / 2);
     const off = (i - (list.length - 1) / 2) * im.naturalWidth * 0.6;
     ctx.drawImage(im, x - im.naturalWidth / 2 + off, y - im.naturalHeight / 2);
   });
+  if (cv.matches(":focus-visible")) drawFocus(r);
+}
+function drawFocus(r) {
+  ctx.strokeStyle = "#000"; ctx.lineWidth = 6; ctx.strokeRect(3, 3, r.width - 6, r.height - 6);
+  ctx.strokeStyle = "#e8a33a"; ctx.lineWidth = 3; ctx.strokeRect(3, 3, r.width - 6, r.height - 6);
 }
 function cellAt(ev) {
   const r = cv.getBoundingClientRect(), m = wm();
@@ -273,6 +297,8 @@ cv.addEventListener("wheel", e => {
   const r = cv.getBoundingClientRect();
   zoomAt(Math.pow(1.0015, -e.deltaY), e.clientX - r.left, e.clientY - r.top);
 }, { passive: false });
+cv.addEventListener("focus", () => { $("ayuda").hidden = !cv.matches(":focus-visible"); draw(); });
+cv.addEventListener("blur", () => { $("ayuda").hidden = true; draw(); });
 cv.addEventListener("keydown", e => {
   if (!D) return;
   const r = cv.getBoundingClientRect();
@@ -365,8 +391,8 @@ function formTipo(id) {
     <div id="fForma"><label for="fFormaSel">Forma</label><select id="fFormaSel">${FORMAS.map(([v, n]) => `<option value="${v}" ${t.forma === v ? "selected" : ""}>${n}</option>`).join("")}</select>
     <div class="line"><div><label for="fColor">Color</label><input type="color" id="fColor" value="${esc(t.color || "#3a8ee8")}"></div>
     <div style="flex:1"><label for="fTexto">Letras (máx. 2)</label><input type="text" id="fTexto" maxlength="2" value="${esc(t.texto || "")}"></div></div></div>
-    <label for="fTam">Tamaño: <span id="fTamV">${sizeOf(t)}</span> px</label><input type="range" id="fTam" min="12" max="64" value="${sizeOf(t)}" style="width:100%">
-    <div id="prev"><img id="fPrev" src="${iconURL(t)}" alt="Vista previa del icono"></div>
+    <label for="fTam">Tamaño: <span id="fTamV">${sizeOf(t)}</span> px</label><input type="range" id="fTam" min="${D.limites.tamano_min}" max="${D.limites.tamano_max}" value="${sizeOf(t)}" style="width:100%">
+    <div id="prev"><img id="fPrev" src="${iconURL(t)}" alt="Vista previa del icono" width="${sizeOf(t)}" height="${sizeOf(t)}"></div>
     <p><button type="button" class="danger" id="fBorrar">Borrar tipo</button></p></div>`;
 }
 
@@ -378,12 +404,12 @@ function bindForm(id) {
     t.forma = $("fFormaSel").value; t.color = $("fColor").value;
     const tx = $("fTexto").value.trim(); if (tx) t.texto = tx; else delete t.texto;
     const im = $("fImagen").value; if (im) t.imagen = im; else delete t.imagen;
-    t.tamano = +$("fTam").value; $("fTamV").textContent = t.tamano;
     $("fForma").style.opacity = im ? .5 : 1;
-    $("fPrev").src = iconURL(t);
+    $("fPrev").src = iconURL(t); $("fPrev").width = $("fPrev").height = sizeOf(t);
     save(); draw();
   };
   for (const f of FIELDS) { $(f).oninput = upd; $(f).onchange = () => { renderCasilla(); refreshList(); }; }
+  $("fTam").oninput = () => { t.tamano = +$("fTam").value; $("fTamV").textContent = t.tamano; upd(); };
   $("fForma").style.opacity = t.imagen ? .5 : 1;
   $("fBorrar").onclick = () => {
     const n = usos(id);

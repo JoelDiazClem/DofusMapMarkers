@@ -5,6 +5,8 @@ import os
 import comun as C
 import parchear as P
 
+FORMATO = 2   # sube cuando cambia worldmaps.json; entonces se regenera solo ese archivo
+
 
 def _cache_paths(root):
     cache = C.project_paths(root)["cache"]
@@ -22,8 +24,8 @@ def _worldmaps_json(game, zooms):
         out[str(wid)] = {
             "id": wid,
             **{k: wm[k] for k in ("origineX", "origineY", "mapWidth", "mapHeight", "totalWidth", "totalHeight")},
-            "zooms": [{"zoom": z, "escala": float(z), "cols": C.tile_cols(wm["totalWidth"], float(z))}
-                      for z in zooms[wid]],
+            "zooms": [{"zoom": z, "escala": float(z), "cols": C.tile_count(wm["totalWidth"], float(z)),
+                       "rows": C.tile_count(wm["totalHeight"], float(z))} for z in zooms[wid]],
         }
     return out
 
@@ -33,8 +35,12 @@ def ensure_tiles(root=C.HERE, log=print):
     tiles_dir, version_path, wm_path = _cache_paths(root)
     cfg = C.load_config(root)
     sha = P.ensure_backup(root, cfg, log)["original_sha"]
-    if os.path.exists(version_path) and os.path.exists(wm_path) \
-            and C.read_json(version_path).get("original_sha") == sha:
+    version = C.read_json(version_path) if os.path.exists(version_path) else {}
+    if version.get("original_sha") == sha and os.path.exists(wm_path):
+        if version.get("formato") != FORMATO:
+            index = P.build_index(C.read_bytes(os.path.join(C.project_paths(root)["backup"], C.CATALOG_NAME)))
+            C.write_json_atomic(wm_path, _worldmaps_json(C.game_paths(cfg), P.zooms_from_index(index)))
+            C.write_json_atomic(version_path, {**version, "formato": FORMATO})
         return tiles_dir
 
     log("Extrayendo las imágenes del mapa (solo la primera vez, tarda unos minutos)...")
@@ -50,7 +56,7 @@ def ensure_tiles(root=C.HERE, log=print):
                 log(f"  {n} imágenes...")
     C.write_json_atomic(wm_path, _worldmaps_json(C.game_paths(cfg), P.zooms_from_index(index)))
     # version.json va al final: si se corta, la proxima vez se extrae de nuevo
-    C.write_json_atomic(version_path, {"original_sha": sha, "teselas": total})
+    C.write_json_atomic(version_path, {"original_sha": sha, "teselas": total, "formato": FORMATO})
     log(f"  {total} imágenes extraídas.")
     return tiles_dir
 
@@ -58,6 +64,6 @@ def ensure_tiles(root=C.HERE, log=print):
 if __name__ == "__main__":
     try:
         ensure_tiles()
-    except (C.Aborto, ValueError) as e:
-        print(e)
+    except (C.Aborto, ValueError, OSError) as e:
+        print(C.mensaje_oserror(e) if isinstance(e, OSError) else e)
         raise SystemExit(1)
