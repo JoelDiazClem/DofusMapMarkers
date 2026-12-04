@@ -154,13 +154,13 @@ def test_oserror_message_names_the_file():
 
 
 def test_migrate_adds_empty_layers():
-    cfg = {"carpeta_juego": "x", "tipos": {}, "iconos": []}
+    cfg = {"carpeta_juego": "x", "iconos": []}
     assert C.migrate_config(cfg) is True
     assert cfg["capas"] == [] and cfg["capas_ocultas"] == []
 
 
 def test_validate_rejects_layers_that_are_not_string_lists():
-    base = {"carpeta_juego": "x", "tipos": {}, "iconos": [], "capas_ocultas": []}
+    base = {"carpeta_juego": "x", "iconos": [], "capas_ocultas": []}
     for bad in ("recurso:1", [1], None):
         with pytest.raises(ValueError, match="capas"):
             C.validate_config({**base, "capas": bad})
@@ -185,9 +185,10 @@ def test_grid_slots_sizes_and_cap():
 
 
 def test_cell_entries_order_hidden_and_unknown():
-    cfg = {"tamano_por_defecto": 26, "tipos": {"t1": {"nombre": "Z", "forma": "circulo", "color": "#fff", "tamano": 30}},
-           "iconos": [{"x": 0, "y": 0, "mapa": 1, "tipo": "t1"}, {"x": 0, "y": 0, "mapa": 1, "tipo": "borrado"},
-                      {"x": 3, "y": 3, "mapa": 2, "tipo": "t1"}],
+    z = {"nombre": "Z", "visible": True, "forma": "circulo", "color": "#fff", "tamano": 30}
+    cfg = {"tamano_por_defecto": 26,
+           "iconos": [{"x": 0, "y": 0, "mapa": 1, **z}, {"x": 0, "y": 0, "mapa": 1, **z, "nombre": "apagado", "visible": False},
+                      {"x": 3, "y": 3, "mapa": 2, **z}],
            "capas": ["categoria:4", "recurso:303", "recurso:999", "pesca"], "capas_ocultas": ["recurso:303"]}
     e = C.cell_entries(cfg, CAPAS, 1)
     assert [x["nombre"] for x in e[(0, 0)]] == ["Z", "Arena", "Zona de pesca"]
@@ -226,7 +227,7 @@ def test_render_icon_game_image(tmp_path):
 
 def test_marker_without_name_uses_category_name():
     capas = {**CAPAS, "categorias": [{"id": 4, "nombre": "varios", "marcadores": {"1": [[2, 2, ""]]}}]}
-    e = C.cell_entries({"tipos": {}, "iconos": [], "capas": ["categoria:4"], "capas_ocultas": []}, capas, 1)
+    e = C.cell_entries({"iconos": [], "capas": ["categoria:4"], "capas_ocultas": []}, capas, 1)
     assert e[(2, 2)][0]["nombre"] == "varios"
 
 
@@ -294,3 +295,36 @@ def test_previous_real_config_migrates():
     C.migrate_config(cfg)
     assert [(i["nombre"], i["visible"]) for i in cfg["iconos"]] == [("prueba: zaap de Astrub", True), ("prueba: [0,0]", True)]
     assert cfg["iconos"][0]["texto"] == "Z" and "tipos" not in cfg
+
+
+def test_render_char_without_background(tmp_path):
+    im = C.render_icon({"forma": "ninguna", "texto": "7", "color": "#00ff00"}, 40, str(tmp_path))
+    px = [im.getpixel((x, y)) for x in range(im.width) for y in range(im.height)]
+    assert any(p[:3] == (0, 255, 0) and p[3] == 255 for p in px)
+    assert any(p[3] == 255 and max(p[:3]) < 40 for p in px)
+    assert im.getpixel((0, 0))[3] == 0
+    assert C.render_icon({"forma": "ninguna", "color": "#ffffff"}, 40, str(tmp_path)) is None
+
+
+def test_all_ascii_render(tmp_path):
+    for code in range(0x21, 0x7F):
+        im = C.render_icon({"forma": "ninguna", "texto": chr(code), "color": "#ffffff"}, 26, str(tmp_path))
+        assert im is not None and im.getbbox() is not None, chr(code)
+
+
+def test_cell_entries_uses_marker_size_and_name():
+    cfg = {"tamano_por_defecto": 26, "capas": [], "capas_ocultas": [],
+           "iconos": [{"x": 0, "y": 0, "mapa": 1, "nombre": "Mío", "visible": True, "forma": "rombo", "color": "#fff", "tamano": 40}]}
+    e = C.cell_entries(cfg, None, 1)[(0, 0)][0]
+    assert e["tamano"] == 40 and e["nombre"] == "Mío" and e["estilo"] == {"forma": "rombo", "color": "#fff", "tamano": 40}
+
+
+def test_layer_style_overrides():
+    ov = {"recurso:303": {"juego": True, "tamano": 40}, "pesca": {"forma": "ninguna", "texto": "~", "color": "#00f"},
+          "recurso:999": {"forma": "rombo"}}
+    assert C.layer_style("recurso:303", CAPAS, ov) == {"imagen": "9.png", "juego": True, "tamano": 40}
+    assert C.layer_style("pesca", CAPAS, ov) == ov["pesca"]
+    assert C.layer_style("recurso:999", CAPAS, ov) is None
+    assert C.default_layer_style("recurso:303", CAPAS) == {"imagen": "9.png", "juego": True}
+    cfg = {"iconos": [], "capas": ["recurso:303"], "capas_ocultas": [], "estilos_capas": ov}
+    assert C.cell_entries(cfg, CAPAS, 1)[(0, 0)][0]["tamano"] == 40

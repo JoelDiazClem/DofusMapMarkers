@@ -187,8 +187,8 @@ def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print, capas=None, ga
     """Dibuja los iconos propios y las capas activas en todas las teselas que tocan, repartidos en
     cuadricula cuando coinciden en una casilla. Devuelve ({ruta: (Texture2D, imagen)}, iconos dibujados)."""
     for icon in cfg["iconos"]:
-        if C.resolve_style(cfg, icon) is None or icon.get("mapa", 1) not in worldmaps:
-            log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (su tipo o su mapa ya no existen)")
+        if icon.get("visible", True) and icon.get("mapa", 1) not in worldmaps:
+            log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (su mapa ya no existe)")
     tiles, arts, warned = {}, {}, set()
     applied = layered = crowded = 0
     base = cfg["tamano_por_defecto"]

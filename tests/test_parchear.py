@@ -49,14 +49,13 @@ WM = {1: {"origineX": 6480, "origineY": 4944, "mapWidth": 69.5, "mapHeight": 49.
 
 
 def test_draw_icons_touches_tiles_once_and_skips_bad_icons(tmp_path):
+    a = {"nombre": "A", "visible": True, "forma": "circulo", "color": "#ff0000"}
     cfg = {"tamano_por_defecto": 26,
-           "tipos": {"t1": {"nombre": "A", "forma": "circulo", "color": "#ff0000"},
-                     "t2": {"nombre": "B", "forma": "circulo", "color": "no-color"}},
-           "iconos": [{"x": 5, "y": -18, "mapa": 1, "tipo": "t1"},
-                      {"x": 5, "y": -18, "mapa": 1, "tipo": "t1"},
-                      {"x": 0, "y": 0, "mapa": 1, "tipo": "borrado"},
-                      {"x": 0, "y": 0, "mapa": 99, "tipo": "t1"},
-                      {"x": 0, "y": 0, "mapa": 1, "tipo": "t2"}]}
+           "iconos": [{"x": 5, "y": -18, "mapa": 1, **a},
+                      {"x": 5, "y": -18, "mapa": 1, **a},
+                      {"x": 0, "y": 0, "mapa": 1, **a, "visible": False},
+                      {"x": 0, "y": 0, "mapa": 99, **a},
+                      {"x": 0, "y": 0, "mapa": 1, **a, "color": "no-color"}]}
     zooms = {1: ["0.2", "1"]}
     bundle = FakeBundle(["worldmaps/1/0.2/2.jpg", "worldmaps/1/1/37.jpg", "worldmaps/1/1/47.jpg"])
     lines = []
@@ -64,11 +63,11 @@ def test_draw_icons_touches_tiles_once_and_skips_bad_icons(tmp_path):
     assert applied == 2
     assert set(tiles) == {"worldmaps/1/0.2/2.jpg", "worldmaps/1/1/37.jpg"}   # la 47 solo la tocaria [0,0]
     assert sorted(bundle.decoded) == sorted(tiles)          # cada tesela se decodifica una vez
-    assert sum("omitido" in l for l in lines) == 3
+    assert sum("omitido" in l for l in lines) == 2     # mapa 99 y color no válido; el apagado no avisa
 
 
 def test_ejecutar_wrong_game_folder_is_a_readable_message(tmp_path, monkeypatch):
-    (tmp_path / "iconos.json").write_text(json.dumps({"carpeta_juego": str(tmp_path / "no-existe"), "tipos": {}, "iconos": []}))
+    (tmp_path / "iconos.json").write_text(json.dumps({"carpeta_juego": str(tmp_path / "no-existe"), "iconos": []}))
     monkeypatch.setattr(C, "dofus_running", lambda: False)
     lines = []
     assert P.ejecutar(str(tmp_path), preview=True, log=lines.append) is False
@@ -76,13 +75,15 @@ def test_ejecutar_wrong_game_folder_is_a_readable_message(tmp_path, monkeypatch)
 
 
 def _cfg(**kw):
-    return {"tamano_por_defecto": 26, "tipos": {}, "iconos": [], "capas": [], "capas_ocultas": [], **kw}
+    return {"tamano_por_defecto": 26, "iconos": [], "capas": [], "capas_ocultas": [], **kw}
+
+
+def _mk(x, y, color, **kw):
+    return {"x": x, "y": y, "mapa": 1, "nombre": color, "visible": True, "forma": "circulo", "color": color, **kw}
 
 
 def test_draw_icons_grid_two_entries(tmp_path):
-    cfg = _cfg(tipos={"r": {"nombre": "R", "forma": "circulo", "color": "#ff0000"},
-                      "b": {"nombre": "B", "forma": "circulo", "color": "#0000ff"}},
-               iconos=[{"x": 5, "y": -18, "mapa": 1, "tipo": "r"}, {"x": 5, "y": -18, "mapa": 1, "tipo": "b"}])
+    cfg = _cfg(iconos=[_mk(5, -18, "#ff0000"), _mk(5, -18, "#0000ff")])
     bundle = FakeBundle(["worldmaps/1/1/37.jpg"])
     tiles, applied = P.draw_icons(cfg, WM, {1: ["1"]}, bundle, str(tmp_path), lambda s: None)
     img = tiles["worldmaps/1/1/37.jpg"][1]
@@ -125,8 +126,7 @@ def test_draw_icons_marks_underground(tmp_path):
 
 
 def test_draw_icons_warns_when_a_cell_has_more_than_nine(tmp_path):
-    tipos = {f"t{i}": {"nombre": str(i), "forma": "circulo", "color": "#ff0000"} for i in range(11)}
-    cfg = _cfg(tipos=tipos, iconos=[{"x": 5, "y": -18, "mapa": 1, "tipo": t} for t in tipos])
+    cfg = _cfg(iconos=[_mk(5, -18, "#ff0000") for _ in range(11)])
     lines = []
     _, applied = P.draw_icons(cfg, WM, {1: ["1"]}, FakeBundle(["worldmaps/1/1/37.jpg"]), str(tmp_path), lines.append)
     assert applied == 9
@@ -140,3 +140,11 @@ def test_load_layers_failure_keeps_own_icons(tmp_path, monkeypatch):
     assert P.load_layers(str(tmp_path), {"capas": ["pesca"]}, lines.append) is None
     assert any("capas" in l and "propios" in l for l in lines)
     assert P.load_layers(str(tmp_path), {"capas": []}, lines.append) is None
+
+
+def test_draw_icons_char_without_background(tmp_path):
+    cfg = _cfg(iconos=[_mk(5, -18, "#00ff00", forma="ninguna", texto="7", tamano=40)])
+    tiles, applied = P.draw_icons(cfg, WM, {1: ["1"]}, FakeBundle(["worldmaps/1/1/37.jpg"]), str(tmp_path), lambda s: None)
+    img = tiles["worldmaps/1/1/37.jpg"][1]
+    box = [img.getpixel((x, y))[:3] for x in range(698, 739) for y in range(982, 1023)]
+    assert applied == 1 and (0, 255, 0) in box

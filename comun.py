@@ -282,6 +282,15 @@ def render_icon(style, size, img_dir, game_dir=None):
     S = size * ss
     im = Image.new("RGBA", (S, S))
     d = ImageDraw.Draw(im)
+    txt = style.get("texto")
+    if style.get("forma") == "ninguna":
+        if not txt:
+            return None
+        # sin fondo: el caracter en su color con un trazo oscuro, legible sobre cualquier zona del mapa
+        f = _font(int(S * (0.8 if len(txt) == 1 else 0.55)))
+        d.text((S / 2, S / 2), txt, font=f, fill=color + (255,), anchor="mm",
+               stroke_width=max(2, round(S * 0.07)), stroke_fill=(20, 20, 20, 255))
+        return im.resize((size, size), Image.LANCZOS)
     edge, shadow = (255, 255, 255, 255), (0, 0, 0, 110)
     c, r, sh = S / 2, S / 2 - 2 * ss, 1.5 * ss
     forma = style.get("forma", "circulo")
@@ -305,7 +314,6 @@ def render_icon(style, size, img_dir, game_dir=None):
         d.ellipse([c - r, c - r, c + r, c + r], fill=edge)
         d.ellipse([c - q, c - q, c + q, c + q], fill=color)
 
-    txt = style.get("texto")
     if txt:
         f = _font(int(S * (0.55 if len(txt) == 1 else 0.42)))
         lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]
@@ -334,8 +342,18 @@ def grid_slots(n, base, own_size=None):
     return [(dx, dy, s) for dy in offsets for dx in offsets][:n]
 
 
-def layer_style(key, capas):
-    """Estilo de dibujo de una capa ("recurso:<id>", "pesca", "categoria:<id>"), o None si no existe."""
+def layer_style(key, capas, overrides=None):
+    """Estilo de una capa: el que eligio el usuario (estilos_capas) o el de por defecto; None si no existe.
+    Para un recurso, {"juego": true, ...} conserva el icono del objeto y cambia solo lo demas (p. ej. el tamano)."""
+    default = default_layer_style(key, capas)
+    own = (overrides or {}).get(key)
+    if default is None or own is None:
+        return default
+    return {**default, **own} if own.get("juego") and default.get("juego") else dict(own)
+
+
+def default_layer_style(key, capas):
+    """Estilo de dibujo por defecto de una capa ("recurso:<id>", "pesca", "categoria:<id>"), o None si no existe."""
     kind, _, ident = key.partition(":")
     if kind == "recurso" and ident in capas.get("recursos", {}):
         return {"imagen": os.path.basename(capas["recursos"][ident]["icono"]), "juego": True}
@@ -368,24 +386,24 @@ def cell_entries(cfg, capas, wm_id):
     Entrada: {"estilo", "tamano" (None = el por defecto), "bajo_tierra", "nombre", "clave" (None si es propio)}."""
     cells = {}
     for icon in cfg.get("iconos", []):
-        tipo = resolve_style(cfg, icon)
-        if tipo is None or icon.get("mapa", 1) != wm_id:
+        if not icon.get("visible", True) or icon.get("mapa", 1) != wm_id:
             continue
         cells.setdefault((icon["x"], icon["y"]), []).append(
-            {"estilo": {k: v for k, v in tipo.items() if k != "nombre"}, "tamano": tipo.get("tamano"),
-             "bajo_tierra": False, "nombre": tipo["nombre"], "clave": None})
+            {"estilo": icon_style(icon), "tamano": icon.get("tamano"),
+             "bajo_tierra": False, "nombre": icon.get("nombre", "Marcador"), "clave": None})
     if not capas:
         return cells
     hidden = set(cfg.get("capas_ocultas", []))
     for key in cfg.get("capas", []):
-        style = layer_style(key, capas)
+        style = layer_style(key, capas, cfg.get("estilos_capas"))
         if style is None or key in hidden:
             continue
         for x, y, under, nombre in _layer_points(key, capas, wm_id):
             here = cells.setdefault((x, y), [])
             same = next((e for e in here if e["clave"] == key), None)
             if same is None:   # un icono por casilla y capa
-                here.append({"estilo": style, "tamano": None, "bajo_tierra": under, "nombre": nombre, "clave": key})
+                here.append({"estilo": style, "tamano": style.get("tamano"), "bajo_tierra": under, "nombre": nombre,
+                             "clave": key})
             else:
                 same["bajo_tierra"] = same["bajo_tierra"] and under   # la superficie manda
                 if nombre not in same["nombre"].split(" · "):
