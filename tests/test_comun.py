@@ -328,3 +328,40 @@ def test_layer_style_overrides():
     assert C.default_layer_style("recurso:303", CAPAS) == {"imagen": "9.png", "juego": True}
     cfg = {"iconos": [], "capas": ["recurso:303"], "capas_ocultas": [], "estilos_capas": ov}
     assert C.cell_entries(cfg, CAPAS, 1)[(0, 0)][0]["tamano"] == 40
+
+
+def test_migrate_broken_type_keeps_own_look_visible():
+    cfg = {"carpeta_juego": "C:/x", "tipos": {"t1": "no-objeto"},
+           "iconos": [{"x": 1, "y": 2, "tipo": "t9", "color": "#0000ff"}, {"x": 0, "y": 0, "tipo": "t1"},
+                      {"x": 3, "y": 3, "tipo": ["raro"]}]}
+    C.migrate_config(cfg)
+    a, b, c = cfg["iconos"]
+    assert a["visible"] is True and a["color"] == "#0000ff"
+    assert b["visible"] is False and c["visible"] is False
+
+
+def test_load_config_keeps_a_copy_before_migrating(tmp_path):
+    old = {"carpeta_juego": "C:/x", "tipos": {"t1": {"nombre": "Tesoro", "forma": "rombo", "color": "#ffd000"}}, "iconos": []}
+    (tmp_path / "iconos.json").write_text(json.dumps(old), encoding="utf-8")
+    C.load_config(str(tmp_path))
+    assert json.loads((tmp_path / "iconos.antes-de-migrar.json").read_text(encoding="utf-8")) == old
+    C.load_config(str(tmp_path))   # la copia no se pisa
+    assert json.loads((tmp_path / "iconos.antes-de-migrar.json").read_text(encoding="utf-8")) == old
+
+
+@pytest.mark.parametrize("change, word", [
+    ({"iconos": [{"x": 1, "y": 1, "mapa": 1, "nombre": 5}]}, "nombre"),
+    ({"estilos_capas": {"pesca": {"tamano": "abc"}}}, "tamaño"),
+    ({"estilos_capas": {"pesca": {"texto": 7}}}, "carácter"),
+])
+def test_validate_rejects_bad_names_and_layer_looks(change, word):
+    with pytest.raises(ValueError, match=word):
+        C.validate_config({"carpeta_juego": "C:/x", "iconos": [], "estilos_capas": {}, **change})
+
+
+def test_marker_without_background_or_char_takes_no_slot():
+    bad = {"x": 0, "y": 0, "mapa": 1, "nombre": "vacío", "visible": True, "forma": "ninguna"}
+    ok = {"x": 0, "y": 0, "mapa": 1, "nombre": "bien", "visible": True, "forma": "circulo", "color": "#fff"}
+    e = C.cell_entries({"iconos": [bad, ok]}, None, 1)
+    assert [x["nombre"] for x in e[(0, 0)]] == ["bien"]
+    assert C.drawable({"forma": "ninguna"}) is False and C.drawable({"forma": "ninguna", "texto": "7"}) is True

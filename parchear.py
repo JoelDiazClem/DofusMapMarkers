@@ -189,6 +189,8 @@ def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print, capas=None, ga
     for icon in cfg["iconos"]:
         if icon.get("visible", True) and icon.get("mapa", 1) not in worldmaps:
             log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (su mapa ya no existe)")
+        elif icon.get("visible", True) and not C.drawable(C.icon_style(icon)):
+            log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (sin fondo ni carácter)")
     tiles, arts, warned = {}, {}, set()
     applied = layered = crowded = 0
     base = cfg["tamano_por_defecto"]

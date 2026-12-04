@@ -142,6 +142,11 @@ def icon_style(icon):
     return {k: icon[k] for k in STYLE_KEYS if k in icon}
 
 
+def drawable(style):
+    """False si el aspecto no tiene nada que dibujar (sin fondo y sin caracter ni imagen)."""
+    return not (style.get("forma") == "ninguna" and not style.get("texto") and not style.get("imagen"))
+
+
 def migrate_config(cfg):
     """Lleva cualquier configuracion antigua al modelo actual (sin tipos). True si cambio algo."""
     before = json.dumps(cfg, sort_keys=True)
@@ -153,10 +158,12 @@ def migrate_config(cfg):
     for icon in cfg.setdefault("iconos", []):
         icon.setdefault("mapa", 1)
         if "tipo" in icon:
-            tipo = tipos.get(icon.pop("tipo")) if isinstance(tipos, dict) else None
-            if tipo is None:
-                # hoy un icono cuyo tipo se borro no se dibuja: llega apagado para no reaparecer en el juego
-                icon.setdefault("visible", False)
+            tid = icon.pop("tipo")
+            tipo = tipos.get(tid) if isinstance(tipos, dict) and isinstance(tid, str) else None
+            if not isinstance(tipo, dict):
+                # hoy un icono cuyo tipo se borro no se dibuja: si no tiene aspecto propio, llega apagado
+                if not icon_style(icon):
+                    icon.setdefault("visible", False)
                 tipo = DEFAULT_STYLE
             for k in STYLE_KEYS:
                 if k in tipo:
@@ -203,6 +210,13 @@ def validate_config(cfg):
             raise ValueError(f"«visible» del marcador «{i.get('nombre', '')}» debe ser true o false")
         if not isinstance(i.get("texto", ""), str):
             raise ValueError(f"el carácter del marcador «{i.get('nombre', '')}» debe ser texto")
+        if not isinstance(i.get("nombre", ""), str):
+            raise ValueError("el nombre de un marcador debe ser texto")
+    for key, st in cfg.get("estilos_capas", {}).items():
+        if "tamano" in st and not is_int(st["tamano"]):
+            raise ValueError(f"el tamaño del aspecto de la capa «{key}» debe ser un número entero")
+        if not isinstance(st.get("texto", ""), str):
+            raise ValueError(f"el carácter del aspecto de la capa «{key}» debe ser texto")
 
 
 def load_config(root):
@@ -213,7 +227,11 @@ def load_config(root):
     except ValueError as e:
         raise ValueError(f"iconos.json no es válido ({e}). Corrígelo o recupéralo con git.") from e
     check_shape(cfg)
+    original = json.loads(json.dumps(cfg))
     if migrate_config(cfg):
+        backup = os.path.join(root, "iconos.antes-de-migrar.json")
+        if not os.path.exists(backup):   # copia del formato anterior, por si se echa algo de menos
+            write_json_atomic(backup, original)
         write_json_atomic(path, cfg)
     validate_config(cfg)
     return cfg
@@ -386,7 +404,7 @@ def cell_entries(cfg, capas, wm_id):
     Entrada: {"estilo", "tamano" (None = el por defecto), "bajo_tierra", "nombre", "clave" (None si es propio)}."""
     cells = {}
     for icon in cfg.get("iconos", []):
-        if not icon.get("visible", True) or icon.get("mapa", 1) != wm_id:
+        if not icon.get("visible", True) or icon.get("mapa", 1) != wm_id or not drawable(icon_style(icon)):
             continue
         cells.setdefault((icon["x"], icon["y"]), []).append(
             {"estilo": icon_style(icon), "tamano": icon.get("tamano"),

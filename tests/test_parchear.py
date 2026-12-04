@@ -148,3 +148,10 @@ def test_draw_icons_char_without_background(tmp_path):
     img = tiles["worldmaps/1/1/37.jpg"][1]
     box = [img.getpixel((x, y))[:3] for x in range(698, 739) for y in range(982, 1023)]
     assert applied == 1 and (0, 255, 0) in box
+
+
+def test_draw_icons_explains_marker_without_char(tmp_path):
+    cfg = _cfg(iconos=[{**_mk(5, -18, "#fff"), "forma": "ninguna"}])
+    lines = []
+    P.draw_icons(cfg, WM, {1: ["1"]}, FakeBundle(["worldmaps/1/1/37.jpg"]), str(tmp_path), lines.append)
+    assert any("sin fondo ni carácter" in l for l in lines)

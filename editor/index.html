@@ -237,8 +237,9 @@ function cellEntries() {
   entries = new Map();
   const add = (x, y, e) => { const k = x + "," + y; (entries.get(k) || entries.set(k, []).get(k)).push(e); };
   for (const ic of iconsHere()) {
-    if (ic.visible === false) continue;
-    add(ic.x, ic.y, { estilo: styleOf(ic), tamano: ic.tamano || null, bajo: false, nombre: ic.nombre, clave: null });
+    const st = styleOf(ic);
+    if (ic.visible === false || (st.forma === "ninguna" && !st.texto && !st.imagen)) continue;   // como comun.drawable
+    add(ic.x, ic.y, { estilo: st, tamano: ic.tamano || null, bajo: false, nombre: ic.nombre, clave: null });
   }
   if (!L) return entries;
   const hidden = new Set(D.config.capas_ocultas);
@@ -436,7 +437,8 @@ function fichaHTML(st, { nombre, recurso, capa }) {
     ${nombre !== undefined ? `<label for="fNombre">Nombre</label><input type="text" id="fNombre" value="${esc(nombre)}">` : ""}
     <label for="fFondo">Fondo</label><select id="fFondo">${opts.map(([v, n]) => `<option value="${v}" ${v === fondo ? "selected" : ""}>${n}</option>`).join("")}</select>
     <div id="fImagenBox"><label for="fImagen">Imagen (carpeta «imagenes»)</label>
-      <select id="fImagen">${D.imagenes.map(f => `<option ${st.imagen === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></div>
+      <select id="fImagen">${(st.imagen && !D.imagenes.includes(st.imagen) ? [st.imagen] : []).concat(D.imagenes)
+        .map(f => `<option ${st.imagen === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></div>
     <div id="fTrazo" class="line"><div><label for="fColor">Color</label><input type="color" id="fColor" value="${esc(st.color || "#e8302a")}"></div>
       <div style="flex:1"><label for="fTexto">Carácter (hasta 2)</label><input type="text" id="fTexto" maxlength="2" autocomplete="off"
         aria-describedby="fErr" value="${esc(st.texto || "")}"></div></div>
@@ -457,10 +459,10 @@ function readFicha(prev) {
     if (texto) st.texto = texto;
     if (fondo === "ninguna" && !texto) return [null, "Sin fondo hace falta al menos un carácter."];
   }
-  st.tamano = +$("fTam").value;
+  if (+$("fTam").value !== D.config.tamano_por_defecto) st.tamano = +$("fTam").value;   // sin tamaño: sigue al de por defecto
   return [st, ""];
 }
-function bindFicha(prev, apply, reset) {
+function bindFicha(prev, apply, reset, rename) {
   const sync = () => {
     const f = $("fFondo").value;
     $("fImagenBox").hidden = f !== "imagen"; $("fTrazo").hidden = f === "juego" || f === "imagen";
@@ -469,6 +471,7 @@ function bindFicha(prev, apply, reset) {
     sync(); $("fTamV").textContent = $("fTam").value;
     const [st, err] = readFicha(prev);
     $("fErr").textContent = err;
+    if (rename) { rename($("fNombre").value || "Marcador"); save(); }   // el nombre se guarda aunque el aspecto tenga un error
     if (!st) return;
     const full = apply(st), tam = full.tamano || D.config.tamano_por_defecto;
     $("fPrev").src = full.juego ? "/cache/iconos_juego/" + encodeURIComponent(full.imagen) : styleURL(full, tam);
@@ -527,22 +530,24 @@ function renderCasilla() {
   bindVis(p);
   p.querySelectorAll("[data-editar]").forEach(b => b.onclick = () => { editing = { kind: "marcador", idx: +b.dataset.editar }; refreshPanel("fNombre"); });
   p.querySelectorAll("[data-quitar]").forEach(b => b.onclick = () => {
-    D.config.iconos.splice(+b.dataset.quitar, 1); editing = null; save(); draw(); refreshPanel("nuevo");
+    D.config.iconos.splice(+b.dataset.quitar, 1); editing = null;
+    if (copiando !== null) { copiando = null; setEstado("Copia cancelada"); }   // los índices han cambiado
+    save(); draw(); refreshPanel("nuevo");
   });
   p.querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => {
     copiando = +b.dataset.copiar; setEstado("Elige la casilla de destino en el mapa (clic, o flechas e Intro). Escape cancela."); cv.focus();
   });
   $("nuevo").onclick = () => {
     D.config.iconos.push({ x: selected.x, y: selected.y, mapa: +wmId, nombre: "Marcador", visible: true,
-                           forma: "circulo", color: "#e8302a", tamano: D.config.tamano_por_defecto });
+                           forma: "circulo", color: "#e8302a" });
     editing = { kind: "marcador", idx: D.config.iconos.length - 1 }; save(); draw(); refreshPanel("fNombre"); $("fNombre").select();
   };
   if (editing && editing.kind === "marcador" && $("ficha")) {
     const ic = D.config.iconos[editing.idx], prev = styleOf(ic);
     bindFicha(prev, st => {
       for (const k of STYLE_KEYS) delete ic[k];
-      Object.assign(ic, st); ic.nombre = $("fNombre").value || "Marcador"; return ic;
-    });
+      Object.assign(ic, st); return ic;
+    }, null, nombre => { ic.nombre = nombre; });
   }
 }
 function copyTo(cell) {
@@ -557,7 +562,7 @@ function renderMarcadores() {
   const p = $("sec-marcadores");
   if (!D) return;
   const all = D.config.iconos.map((ic, idx) => ({ic, idx}))
-    .sort((a, b) => a.ic.mapa - b.ic.mapa || a.ic.nombre.localeCompare(b.ic.nombre, "es"));
+    .sort((a, b) => a.ic.mapa - b.ic.mapa || String(a.ic.nombre).localeCompare(String(b.ic.nombre), "es"));
   let h = `<h2>Marcadores personalizados</h2>`;
   h += all.map(({ic, idx}) => iconRow(ic, idx, "vis", `<div class="capextra"><span class="muted">[${ic.x}, ${ic.y}]${ic.mapa !== 1 ? " · mapa " + ic.mapa : ""}</span>
       <button type="button" data-ir="${idx}" aria-label="Editar ${esc(ic.nombre)}">Editar</button></div>`)).join("")
