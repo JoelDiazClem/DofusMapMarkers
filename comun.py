@@ -136,43 +136,36 @@ def mensaje_oserror(e):
     return f"Error de disco con {archivo}: {e.strerror or e}."
 
 
-# Un icono es {x, y, mapa, tipo} (mas una nota opcional); su aspecto es el de su tipo.
-def _new_type_id(tipos):
-    n = 1
-    while f"t{n}" in tipos:
-        n += 1
-    return f"t{n}"
-
-
-def _type_for_style(tipos, style, nombre):
-    """Id de un tipo con exactamente ese estilo; lo crea si no existe."""
-    for tid, t in tipos.items():
-        if {k: v for k, v in t.items() if k != "nombre"} == style:
-            return tid
-    tid = _new_type_id(tipos)
-    tipos[tid] = {"nombre": nombre or f"Tipo {tid[1:]}", **style}
-    return tid
+# Un marcador es {x, y, mapa, nombre, visible} mas su aspecto (STYLE_KEYS) y una nota opcional.
+def icon_style(icon):
+    """Claves de aspecto de un marcador."""
+    return {k: icon[k] for k in STYLE_KEYS if k in icon}
 
 
 def migrate_config(cfg):
-    """Lleva cualquier configuracion antigua al modelo actual sin perder datos. True si cambio algo."""
+    """Lleva cualquier configuracion antigua al modelo actual (sin tipos). True si cambio algo."""
     before = json.dumps(cfg, sort_keys=True)
     cfg.setdefault("tamano_por_defecto", DEFAULT_SIZE)
     cfg.setdefault("capas", [])
     cfg.setdefault("capas_ocultas", [])
-    tipos = cfg.setdefault("tipos", {})
+    cfg.setdefault("estilos_capas", {})
+    tipos = cfg.pop("tipos", {})
     for icon in cfg.setdefault("iconos", []):
         icon.setdefault("mapa", 1)
-        style = {k: icon.pop(k) for k in STYLE_KEYS if k in icon}
-        tipo = tipos.get(icon.get("tipo"))
-        if tipo is not None and style:
-            # un estilo propio sobre un tipo se convierte en una variante de ese tipo
-            own = {k: v for k, v in tipo.items() if k != "nombre"}
-            merged = {**own, **style}
-            if merged != own:
-                icon["tipo"] = _type_for_style(tipos, merged, f"{tipo['nombre']} (variante)")
-        elif tipo is None and (style or "tipo" not in icon):
-            icon["tipo"] = _type_for_style(tipos, style or dict(DEFAULT_STYLE), icon.get("nota"))
+        if "tipo" in icon:
+            tipo = tipos.get(icon.pop("tipo")) if isinstance(tipos, dict) else None
+            if tipo is None:
+                # hoy un icono cuyo tipo se borro no se dibuja: llega apagado para no reaparecer en el juego
+                icon.setdefault("visible", False)
+                tipo = DEFAULT_STYLE
+            for k in STYLE_KEYS:
+                if k in tipo:
+                    icon.setdefault(k, tipo[k])
+            icon.setdefault("nombre", tipo.get("nombre", "Marcador"))
+        elif not icon_style(icon):
+            icon.update(DEFAULT_STYLE)
+        icon.setdefault("nombre", "Marcador")
+        icon.setdefault("visible", True)
     return json.dumps(cfg, sort_keys=True) != before
 
 
@@ -180,25 +173,23 @@ def check_shape(cfg):
     """Comprobacion minima antes de migrar: que sea un objeto con una lista de iconos que son objetos."""
     if not isinstance(cfg, dict):
         raise ValueError("iconos.json debe ser un objeto JSON ({...}).")
-    if not isinstance(cfg.get("iconos", []), list) or not isinstance(cfg.get("tipos", {}), dict):
-        raise ValueError("En iconos.json, «iconos» debe ser una lista y «tipos» un objeto.")
+    if not isinstance(cfg.get("iconos", []), list):
+        raise ValueError("En iconos.json, «iconos» debe ser una lista.")
     if not all(isinstance(i, dict) for i in cfg.get("iconos", [])):
-        raise ValueError("En iconos.json, cada icono debe ser un objeto {x, y, mapa, tipo}.")
+        raise ValueError("En iconos.json, cada icono debe ser un objeto {x, y, mapa, ...}.")
 
 
 def validate_config(cfg):
     """Lanza ValueError con un mensaje legible si la configuracion no tiene la forma esperada."""
     check_shape(cfg)
-    if "tipos" not in cfg or "iconos" not in cfg:
-        raise ValueError("faltan «tipos» o «iconos» en iconos.json")
+    if "iconos" not in cfg:
+        raise ValueError("falta «iconos» en iconos.json")
     if not isinstance(cfg.get("carpeta_juego"), str):
         raise ValueError("falta «carpeta_juego» (la carpeta de Dofus 3) en iconos.json")
+    if not isinstance(cfg.get("estilos_capas", {}), dict) or not all(
+            isinstance(v, dict) for v in cfg.get("estilos_capas", {}).values()):
+        raise ValueError("en iconos.json, «estilos_capas» debe ser un objeto de aspectos")
     is_int = lambda v: type(v) is int
-    for tid, t in cfg["tipos"].items():
-        if not isinstance(t, dict):
-            raise ValueError(f"el tipo «{tid}» no es un objeto")
-        if "tamano" in t and not is_int(t["tamano"]):
-            raise ValueError(f"el tamaño del tipo «{t.get('nombre', tid)}» debe ser un número entero")
     for k in ("capas", "capas_ocultas"):
         v = cfg.get(k, [])
         if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
@@ -206,6 +197,12 @@ def validate_config(cfg):
     for i in cfg["iconos"]:
         if not (is_int(i.get("x")) and is_int(i.get("y")) and is_int(i.get("mapa", 1))):
             raise ValueError("hay un icono cuyas coordenadas o mapa no son números enteros")
+        if "tamano" in i and not is_int(i["tamano"]):
+            raise ValueError(f"el tamaño del marcador «{i.get('nombre', '')}» debe ser un número entero")
+        if not isinstance(i.get("visible", True), bool):
+            raise ValueError(f"«visible» del marcador «{i.get('nombre', '')}» debe ser true o false")
+        if not isinstance(i.get("texto", ""), str):
+            raise ValueError(f"el carácter del marcador «{i.get('nombre', '')}» debe ser texto")
 
 
 def load_config(root):
@@ -220,11 +217,6 @@ def load_config(root):
         write_json_atomic(path, cfg)
     validate_config(cfg)
     return cfg
-
-
-def resolve_style(cfg, icon):
-    """Estilo del tipo del icono, o None si el tipo ya no existe."""
-    return cfg.get("tipos", {}).get(icon.get("tipo"))
 
 
 def cell_center_px(wm, x, y):

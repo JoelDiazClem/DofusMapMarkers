@@ -50,10 +50,7 @@ def test_tile_placements_right_edge_clamped():
     assert list(got) == ["worldmaps/1/1/10.jpg"]
 
 
-def test_resolve_style_is_the_type():
-    cfg = {"tipos": {"t1": {"nombre": "X", "forma": "rombo", "color": "#000000"}}}
-    assert C.resolve_style(cfg, {"x": 0, "y": 0, "mapa": 1, "tipo": "t1"})["forma"] == "rombo"
-    assert C.resolve_style(cfg, {"x": 0, "y": 0, "mapa": 1, "tipo": "nope"}) is None
+
 
 
 OLD = {
@@ -67,37 +64,13 @@ OLD = {
 }
 
 
-def test_migrate_old_format_is_lossless():
-    cfg = copy.deepcopy(OLD)
-    assert C.migrate_config(cfg) is True
-    by_xy = {(i["x"], i["y"]): i for i in cfg["iconos"]}
-    for ic in cfg["iconos"]:
-        assert set(ic) <= {"x", "y", "mapa", "tipo", "nota"}
-        assert ic["tipo"] in cfg["tipos"] and ic["mapa"] == 1
-    assert by_xy[(0, 0)]["tipo"] == by_xy[(1, 1)]["tipo"]          # mismo estilo, mismo tipo
-    assert by_xy[(1, 1)]["nota"] == "otra nota"                     # la nota no se pierde
-    assert cfg["tipos"][by_xy[(5, -18)]["tipo"]]["texto"] == "Z"
-    assert cfg["tipos"][by_xy[(2, 2)]["tipo"]]["forma"] == "circulo"  # sin estilo: tipo por defecto
-    assert cfg["tamano_por_defecto"] == 26
-    assert C.migrate_config(cfg) is False
 
 
-def test_migrate_keeps_per_icon_override_as_new_type():
-    cfg = {"tamano_por_defecto": 26,
-           "tipos": {"t1": {"nombre": "Fresno", "forma": "rombo", "color": "#2e9e44"}},
-           "iconos": [{"x": 0, "y": 0, "mapa": 1, "tipo": "t1", "tamano": 40}]}
-    assert C.migrate_config(cfg) is True
-    ic = cfg["iconos"][0]
-    assert "tamano" not in ic
-    t = cfg["tipos"][ic["tipo"]]
-    assert t["forma"] == "rombo" and t["tamano"] == 40 and ic["tipo"] != "t1"
 
 
-def test_validate_config():
-    C.validate_config({"carpeta_juego": "C:/x", "tipos": {}, "iconos": [{"x": 1, "y": 2, "mapa": 1, "tipo": "t"}]})
-    for bad in ({}, {"tipos": {}, "iconos": [{"x": "1", "y": 2}]}, {"tipos": [], "iconos": []}):
-        with pytest.raises(ValueError):
-            C.validate_config(bad)
+
+
+
 
 
 def test_load_config_broken_json(tmp_path):
@@ -158,40 +131,20 @@ def test_crc_offset_found():
     assert C.catalog_bundle_crc_offset(cat, 562947146) == 8
 
 
-def test_migrate_keeps_style_when_type_was_deleted():
-    cfg = {"tipos": {}, "iconos": [{"x": 1, "y": 1, "tipo": "borrado", "forma": "rombo", "color": "#00ff00", "nota": "n"}]}
-    C.migrate_config(cfg)
-    t = cfg["tipos"][cfg["iconos"][0]["tipo"]]
-    assert t["forma"] == "rombo" and t["color"] == "#00ff00"
 
 
-def test_migrate_prefers_own_type_when_style_matches():
-    cfg = {"tipos": {"t1": {"nombre": "Zaap", "forma": "circulo", "color": "#e8302a"},
-                     "t2": {"nombre": "Banco", "forma": "circulo", "color": "#e8302a"}},
-           "iconos": [{"x": 0, "y": 0, "mapa": 1, "tipo": "t2", "color": "#e8302a"}]}
-    C.migrate_config(cfg)
-    assert cfg["iconos"][0]["tipo"] == "t2"
+
+
 
 
 @pytest.mark.parametrize("bad", [
-    [], {"iconos": "x"}, {"tipos": {}, "iconos": [1]},
+    [], {"iconos": "x"}, {"iconos": [1]},
 ])
 def test_load_config_bad_shape_is_readable(tmp_path, bad):
     (tmp_path / "iconos.json").write_text(json.dumps(bad))
     with pytest.raises(ValueError):
         C.load_config(str(tmp_path))
     assert json.loads((tmp_path / "iconos.json").read_text()) == bad   # no se reescribe
-
-
-@pytest.mark.parametrize("bad", [
-    {"carpeta_juego": "C:/x", "tipos": {}, "iconos": [{"x": 1, "y": 1, "mapa": "1", "tipo": "t"}]},
-    {"tipos": {}, "iconos": []},
-    {"carpeta_juego": "C:/x", "tipos": {"t": "no-dict"}, "iconos": []},
-    {"carpeta_juego": "C:/x", "tipos": {"t": {"nombre": "a", "tamano": "grande"}}, "iconos": []},
-])
-def test_validate_config_rejects_bad_values(bad):
-    with pytest.raises(ValueError):
-        C.validate_config(bad)
 
 
 def test_oserror_message_names_the_file():
@@ -275,3 +228,69 @@ def test_marker_without_name_uses_category_name():
     capas = {**CAPAS, "categorias": [{"id": 4, "nombre": "varios", "marcadores": {"1": [[2, 2, ""]]}}]}
     e = C.cell_entries({"tipos": {}, "iconos": [], "capas": ["categoria:4"], "capas_ocultas": []}, capas, 1)
     assert e[(2, 2)][0]["nombre"] == "varios"
+
+
+TIPOS_CFG = {"carpeta_juego": "C:/x",
+             "tipos": {"t1": {"nombre": "Zaap", "forma": "circulo", "color": "#e8302a", "texto": "Z"},
+                       "t9": {"nombre": "Sin usar", "forma": "rombo", "color": "#000000"}},
+             "iconos": [{"x": 5, "y": -18, "mapa": 1, "tipo": "t1", "nota": "x"},
+                        {"x": 0, "y": 0, "mapa": 1, "tipo": "borrado"}]}
+
+
+def test_migrate_types_into_icons():
+    cfg = copy.deepcopy(TIPOS_CFG)
+    assert C.migrate_config(cfg) is True
+    a, b = cfg["iconos"]
+    assert a == {"x": 5, "y": -18, "mapa": 1, "nombre": "Zaap", "visible": True,
+                 "forma": "circulo", "color": "#e8302a", "texto": "Z", "nota": "x"}
+    assert b["nombre"] == "Marcador" and b["visible"] is False
+    assert b["forma"] == C.DEFAULT_STYLE["forma"] and b["color"] == C.DEFAULT_STYLE["color"]
+    assert "tipos" not in cfg and cfg["estilos_capas"] == {}
+
+
+def test_migrate_icon_style_overrides_type():
+    cfg = copy.deepcopy(TIPOS_CFG)
+    cfg["iconos"][0]["color"] = "#00ff00"
+    C.migrate_config(cfg)
+    assert cfg["iconos"][0]["color"] == "#00ff00" and cfg["iconos"][0]["texto"] == "Z"
+
+
+def test_migrate_oldest_format_keeps_icon_style():
+    cfg = {"carpeta_juego": "C:/x", "iconos": [{"x": 1, "y": 1, "forma": "estrella", "color": "#f5c518"}, {"x": 2, "y": 2}]}
+    C.migrate_config(cfg)
+    a, b = cfg["iconos"]
+    assert a["forma"] == "estrella" and a["nombre"] == "Marcador" and a["visible"] is True and a["mapa"] == 1
+    assert b["forma"] == "circulo" and b["visible"] is True
+
+
+def test_migrate_is_idempotent():
+    cfg = copy.deepcopy(TIPOS_CFG)
+    C.migrate_config(cfg)
+    assert C.migrate_config(cfg) is False
+
+
+def test_validate_new_model():
+    ok = {"carpeta_juego": "C:/x", "iconos": [{"x": 1, "y": 2, "mapa": 1, "nombre": "a", "visible": True, "texto": "ÑÑÑ"}],
+          "estilos_capas": {}}
+    C.validate_config(ok)
+    for change, word in (({"visible": "si"}, "visible"), ({"tamano": "x"}, "tamaño"), ({"x": "1"}, "coordenadas")):
+        bad = copy.deepcopy(ok)
+        bad["iconos"][0].update(change)
+        with pytest.raises(ValueError, match=word):
+            C.validate_config(bad)
+    with pytest.raises(ValueError, match="estilos_capas"):
+        C.validate_config({**ok, "estilos_capas": []})
+    with pytest.raises(ValueError):
+        C.validate_config({"iconos": []})
+
+
+def test_previous_real_config_migrates():
+    """iconos.json tal como estaba en el repo antes de quitar los tipos."""
+    cfg = {"carpeta_juego": "C:/x", "tamano_por_defecto": 26,
+           "iconos": [{"x": 5, "y": -18, "mapa": 1, "tipo": "t1"}, {"x": 0, "y": 0, "mapa": 1, "tipo": "t2"}],
+           "tipos": {"t1": {"nombre": "prueba: zaap de Astrub", "forma": "circulo", "color": "#e8302a", "texto": "Z"},
+                     "t2": {"nombre": "prueba: [0,0]", "forma": "estrella", "color": "#f5c518"}},
+           "capas": [], "capas_ocultas": []}
+    C.migrate_config(cfg)
+    assert [(i["nombre"], i["visible"]) for i in cfg["iconos"]] == [("prueba: zaap de Astrub", True), ("prueba: [0,0]", True)]
+    assert cfg["iconos"][0]["texto"] == "Z" and "tipos" not in cfg
