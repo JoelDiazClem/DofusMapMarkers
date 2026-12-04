@@ -19,6 +19,12 @@ DEFAULT_SIZE = 26
 MIN_SIZE, MAX_SIZE = 8, 128
 STYLE_KEYS = ("forma", "color", "texto", "tamano", "imagen")
 DEFAULT_STYLE = {"forma": "circulo", "color": "#e8302a"}
+GRID_MAX = 9
+# un color por categoria de marcador del mapamundi, en el orden de capas.json
+CATEGORY_COLORS = ["#e8302a", "#3a8ee8", "#f2c230", "#2fae5a", "#9b59d0", "#f08a24",
+                   "#1fb5b0", "#e04f9a", "#8c6a3f", "#7f8c8d", "#b8d335", "#3d4fd6"]
+PESCA_STYLE = {"forma": "rombo", "color": "#2f7fd6", "texto": "P"}
+UNDERGROUND_FILL = (32, 32, 32, 255)
 
 
 class Aborto(Exception):
@@ -268,11 +274,13 @@ def _render_image(name, size, img_dir):
     return canvas
 
 
-def render_icon(style, size, img_dir):
-    """Imagen RGBA cuadrada con el icono centrado, o None si no se puede dibujar (imagen o color invalidos)."""
+def render_icon(style, size, img_dir, game_dir=None):
+    """Imagen RGBA cuadrada con el icono centrado, o None si no se puede dibujar (imagen o color invalidos).
+    Los estilos con "juego" usan un icono extraido del juego (game_dir) en vez de uno de imagenes/."""
     size = max(MIN_SIZE, min(MAX_SIZE, int(size)))
     if style.get("imagen"):
-        return _render_image(style["imagen"], size, img_dir)
+        base = game_dir if style.get("juego") else img_dir
+        return _render_image(style["imagen"], size, base) if base else None
     try:
         color = ImageColor.getrgb(style.get("color", DEFAULT_STYLE["color"]))[:3]
     except ValueError:
@@ -311,3 +319,83 @@ def render_icon(style, size, img_dir):
         lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]
         d.text((c, c + ss), txt, font=f, fill=(20, 20, 20, 255) if lum > 170 else (255, 255, 255, 255), anchor="mm")
     return im.resize((size, size), Image.LANCZOS)
+
+
+def mark_underground(img):
+    """Copia del icono con un punto oscuro de borde blanco abajo a la derecha (recurso bajo tierra)."""
+    out = img.copy()
+    w, h = out.size
+    d = max(4, round(min(w, h) * 0.4))
+    ImageDraw.Draw(out).ellipse([w - d - 1, h - d - 1, w - 1, h - 1], fill=UNDERGROUND_FILL,
+                                outline=(255, 255, 255, 255), width=max(1, d // 6))
+    return out
+
+
+def grid_slots(n, base, own_size=None):
+    """Centros (relativos al centro de la casilla) y lado de cada icono cuando hay n en la misma casilla."""
+    n = min(n, GRID_MAX)
+    if n <= 1:
+        return [(0, 0, own_size or base)][:n]
+    side, factor = (2, 0.75) if n <= 4 else (3, 0.6)
+    s = round(base * factor)
+    offsets = [(k - (side - 1) / 2) * s for k in range(side)]
+    return [(dx, dy, s) for dy in offsets for dx in offsets][:n]
+
+
+def layer_style(key, capas):
+    """Estilo de dibujo de una capa ("recurso:<id>", "pesca", "categoria:<id>"), o None si no existe."""
+    kind, _, ident = key.partition(":")
+    if kind == "recurso" and ident in capas.get("recursos", {}):
+        return {"imagen": os.path.basename(capas["recursos"][ident]["icono"]), "juego": True}
+    if kind == "pesca" and not ident and capas.get("pesca"):
+        return dict(PESCA_STYLE)
+    if kind == "categoria":
+        for pos, cat in enumerate(capas.get("categorias", [])):
+            if str(cat["id"]) == ident:
+                return {"forma": "circulo", "color": CATEGORY_COLORS[pos % len(CATEGORY_COLORS)],
+                        "texto": (cat["nombre"][:1] or "?").upper()}
+    return None
+
+
+def _layer_points(key, capas, wm_id):
+    """(x, y, bajo_tierra, nombre) de cada posicion de la capa en ese mapamundi."""
+    kind, _, ident = key.partition(":")
+    wm = str(wm_id)
+    if kind == "recurso":
+        r = capas["recursos"][ident]
+        return [(p[0], p[1], len(p) > 2 and p[2] == 1, r["nombre"]) for p in r["posiciones"].get(wm, [])]
+    if kind == "pesca":
+        return [(p[0], p[1], len(p) > 2 and p[2] == 1, capas["pesca"]["nombre"])
+                for p in capas["pesca"]["posiciones"].get(wm, [])]
+    cat = next(c for c in capas["categorias"] if str(c["id"]) == ident)
+    return [(p[0], p[1], False, p[2] if len(p) > 2 else cat["nombre"]) for p in cat["marcadores"].get(wm, [])]
+
+
+def cell_entries(cfg, capas, wm_id):
+    """{(x, y): [entrada]} de un mapamundi: iconos propios primero y luego las capas activas en su orden.
+    Entrada: {"estilo", "tamano" (None = el por defecto), "bajo_tierra", "nombre", "clave" (None si es propio)}."""
+    cells = {}
+    for icon in cfg.get("iconos", []):
+        tipo = resolve_style(cfg, icon)
+        if tipo is None or icon.get("mapa", 1) != wm_id:
+            continue
+        cells.setdefault((icon["x"], icon["y"]), []).append(
+            {"estilo": {k: v for k, v in tipo.items() if k != "nombre"}, "tamano": tipo.get("tamano"),
+             "bajo_tierra": False, "nombre": tipo["nombre"], "clave": None})
+    if not capas:
+        return cells
+    hidden = set(cfg.get("capas_ocultas", []))
+    for key in cfg.get("capas", []):
+        style = layer_style(key, capas)
+        if style is None or key in hidden:
+            continue
+        for x, y, under, nombre in _layer_points(key, capas, wm_id):
+            here = cells.setdefault((x, y), [])
+            same = next((e for e in here if e["clave"] == key), None)
+            if same is None:   # un icono por casilla y capa
+                here.append({"estilo": style, "tamano": None, "bajo_tierra": under, "nombre": nombre, "clave": key})
+            else:
+                same["bajo_tierra"] = same["bajo_tierra"] and under   # la superficie manda
+                if nombre not in same["nombre"].split(" · "):
+                    same["nombre"] += " · " + nombre
+    return cells

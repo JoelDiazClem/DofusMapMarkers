@@ -213,3 +213,59 @@ def test_validate_rejects_layers_that_are_not_string_lists():
             C.validate_config({**base, "capas": bad})
     with pytest.raises(ValueError, match="capas"):
         C.validate_config({**base, "capas": [], "capas_ocultas": [2]})
+
+
+CAPAS = {"oficios": [], "recursos": {"303": {"nombre": "Fresno", "icono": "iconos_juego/9.png", "confianza": "media",
+                                             "posiciones": {"1": [[0, 0], [1, 1, 1]]}}},
+         "pesca": {"nombre": "Zona de pesca", "posiciones": {"1": [[0, 0]]}},
+         "categorias": [{"id": 4, "nombre": "varios", "marcadores": {"1": [[0, 0, "Arena"]]}}]}
+
+
+def test_grid_slots_sizes_and_cap():
+    assert C.grid_slots(1, 26, own_size=40) == [(0, 0, 40)]
+    assert C.grid_slots(1, 26) == [(0, 0, 26)]
+    two = C.grid_slots(2, 26)
+    assert [s for *_, s in two] == [20, 20] and two[0] == (-10, -10, 20) and two[1] == (10, -10, 20)
+    assert len(C.grid_slots(9, 26)) == 9 and C.grid_slots(9, 26)[4] == (0, 0, 16)
+    assert C.grid_slots(5, 26)[0] == (-16, -16, 16)
+    assert len(C.grid_slots(14, 26)) == 9
+
+
+def test_cell_entries_order_hidden_and_unknown():
+    cfg = {"tamano_por_defecto": 26, "tipos": {"t1": {"nombre": "Z", "forma": "circulo", "color": "#fff", "tamano": 30}},
+           "iconos": [{"x": 0, "y": 0, "mapa": 1, "tipo": "t1"}, {"x": 0, "y": 0, "mapa": 1, "tipo": "borrado"},
+                      {"x": 3, "y": 3, "mapa": 2, "tipo": "t1"}],
+           "capas": ["categoria:4", "recurso:303", "recurso:999", "pesca"], "capas_ocultas": ["recurso:303"]}
+    e = C.cell_entries(cfg, CAPAS, 1)
+    assert [x["nombre"] for x in e[(0, 0)]] == ["Z", "Arena", "Zona de pesca"]
+    assert e[(0, 0)][0]["tamano"] == 30 and e[(0, 0)][0]["clave"] is None
+    assert e[(0, 0)][1]["clave"] == "categoria:4" and e[(0, 0)][1]["tamano"] is None
+    assert (1, 1) not in e and (3, 3) not in e
+    cfg["capas_ocultas"] = []
+    e = C.cell_entries(cfg, CAPAS, 1)
+    assert e[(1, 1)][0]["bajo_tierra"] is True and e[(1, 1)][0]["estilo"] == {"imagen": "9.png", "juego": True}
+    assert e[(0, 0)][2]["nombre"] == "Fresno" and e[(0, 0)][2]["bajo_tierra"] is False
+    assert C.cell_entries(cfg, None, 1).keys() == {(0, 0)}
+
+
+def test_layer_styles():
+    st = C.layer_style("categoria:4", CAPAS)
+    assert st == {"forma": "circulo", "color": C.CATEGORY_COLORS[0], "texto": "V"}
+    assert C.layer_style("pesca", CAPAS) == C.PESCA_STYLE
+    assert C.layer_style("recurso:999", CAPAS) is None and C.layer_style("raro", CAPAS) is None
+    assert len(set(C.CATEGORY_COLORS)) == 12
+
+
+def test_mark_underground_darkens_corner():
+    im = Image.new("RGBA", (26, 26), (255, 0, 0, 255))
+    out = C.mark_underground(im)
+    assert out.getpixel((20, 20))[:3] == (32, 32, 32) and out.getpixel((3, 3))[:3] == (255, 0, 0)
+    assert im.getpixel((20, 20))[:3] == (255, 0, 0)
+
+
+def test_render_icon_game_image(tmp_path):
+    (tmp_path / "juego").mkdir()
+    Image.new("RGBA", (40, 40), (0, 255, 0, 255)).save(tmp_path / "juego" / "9.png")
+    im = C.render_icon({"imagen": "9.png", "juego": True}, 20, str(tmp_path), str(tmp_path / "juego"))
+    assert im.size == (20, 20) and im.getpixel((10, 10))[:3] == (0, 255, 0)
+    assert C.render_icon({"imagen": "9.png"}, 20, str(tmp_path), str(tmp_path / "juego")) is None
