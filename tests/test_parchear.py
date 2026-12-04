@@ -73,3 +73,51 @@ def test_ejecutar_wrong_game_folder_is_a_readable_message(tmp_path, monkeypatch)
     lines = []
     assert P.ejecutar(str(tmp_path), preview=True, log=lines.append) is False
     assert any("worldmap_assets_.bundle" in l for l in lines)
+
+
+def _cfg(**kw):
+    return {"tamano_por_defecto": 26, "tipos": {}, "iconos": [], "capas": [], "capas_ocultas": [], **kw}
+
+
+def test_draw_icons_grid_two_entries(tmp_path):
+    cfg = _cfg(tipos={"r": {"nombre": "R", "forma": "circulo", "color": "#ff0000"},
+                      "b": {"nombre": "B", "forma": "circulo", "color": "#0000ff"}},
+               iconos=[{"x": 5, "y": -18, "mapa": 1, "tipo": "r"}, {"x": 5, "y": -18, "mapa": 1, "tipo": "b"}])
+    bundle = FakeBundle(["worldmaps/1/1/37.jpg"])
+    tiles, applied = P.draw_icons(cfg, WM, {1: ["1"]}, bundle, str(tmp_path), lambda s: None)
+    img = tiles["worldmaps/1/1/37.jpg"][1]
+    # centro de [5,-18] a zoom 1 en la tesela 37: (718.25, 1002.25); 2 iconos -> huecos a +-10 px
+    assert img.getpixel((708, 992))[:3] == (255, 0, 0)
+    assert img.getpixel((728, 992))[:3] == (0, 0, 255)
+    assert applied == 2
+
+
+def test_draw_icons_with_layers(tmp_path):
+    game = tmp_path / "juego"
+    game.mkdir()
+    Image.new("RGBA", (32, 32), (0, 255, 0, 255)).save(game / "9.png")
+    capas = {"oficios": [], "pesca": None, "categorias": [], "recursos": {
+        "1": {"nombre": "Con icono", "icono": "iconos_juego/9.png", "confianza": "alta", "posiciones": {"1": [[5, -18]]}},
+        "2": {"nombre": "Sin icono", "icono": "iconos_juego/8.png", "confianza": "alta", "posiciones": {"1": [[0, 0]]}},
+        "3": {"nombre": "Oculto", "icono": "iconos_juego/9.png", "confianza": "media", "posiciones": {"1": [[-3, -3]]}}}}
+    cfg = _cfg(capas=["recurso:1", "recurso:2", "recurso:3"], capas_ocultas=["recurso:3"])
+    bundle = FakeBundle(["worldmaps/1/1/37.jpg", "worldmaps/1/1/47.jpg"])
+    lines = []
+    tiles, applied = P.draw_icons(cfg, WM, {1: ["1"]}, bundle, str(tmp_path), lines.append, capas, str(game))
+    assert set(tiles) == {"worldmaps/1/1/37.jpg"}
+    assert tiles["worldmaps/1/1/37.jpg"][1].getpixel((718, 1002))[:3] == (0, 255, 0)
+    assert applied == 1
+    assert [l for l in lines if "omitido" in l] == ["  Aviso: «Sin icono» omitido (no encuentro su icono)"]
+
+
+def test_draw_icons_marks_underground(tmp_path):
+    game = tmp_path / "juego"
+    game.mkdir()
+    Image.new("RGBA", (32, 32), (0, 255, 0, 255)).save(game / "9.png")
+    capas = {"oficios": [], "pesca": None, "categorias": [], "recursos": {
+        "1": {"nombre": "Mina", "icono": "iconos_juego/9.png", "confianza": "alta", "posiciones": {"1": [[5, -18, 1]]}}}}
+    bundle = FakeBundle(["worldmaps/1/1/37.jpg"])
+    tiles, _ = P.draw_icons(_cfg(capas=["recurso:1"]), WM, {1: ["1"]}, bundle, str(tmp_path), lambda s: None, capas, str(game))
+    img = tiles["worldmaps/1/1/37.jpg"][1]
+    assert img.getpixel((718 - 6, 1002 - 6))[:3] == (0, 255, 0)
+    assert img.getpixel((718 + 7, 1002 + 7))[:3] == C.UNDERGROUND_FILL[:3]

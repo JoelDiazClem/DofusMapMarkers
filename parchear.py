@@ -11,6 +11,7 @@ tantas veces como se quiera: los iconos no se acumulan.
 import contextlib
 import gc
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -182,29 +183,44 @@ def ensure_backup(root, cfg, log=print):
     return state
 
 
-def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print):
-    """Dibuja cada icono en todas las teselas que toca. Devuelve ({ruta: (Texture2D, imagen)}, iconos dibujados)."""
-    tiles = {}
-    applied = 0
+def draw_icons(cfg, worldmaps, zooms, bundle, img_dir, log=print, capas=None, game_dir=None):
+    """Dibuja los iconos propios y las capas activas en todas las teselas que tocan, repartidos en
+    cuadricula cuando coinciden en una casilla. Devuelve ({ruta: (Texture2D, imagen)}, iconos dibujados)."""
     for icon in cfg["iconos"]:
-        style, wm = C.resolve_style(cfg, icon), worldmaps.get(icon["mapa"])
-        if style is None or wm is None:
+        if C.resolve_style(cfg, icon) is None or icon.get("mapa", 1) not in worldmaps:
             log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (su tipo o su mapa ya no existen)")
+    tiles, arts, warned = {}, {}, set()
+    applied = 0
+    base = cfg["tamano_por_defecto"]
+    for wm_id in sorted(zooms):
+        wm = worldmaps.get(wm_id)
+        if wm is None:
             continue
-        art = C.render_icon(style, style.get("tamano") or cfg["tamano_por_defecto"], img_dir)
-        if art is None:
-            log(f"  Aviso: icono en [{icon['x']},{icon['y']}] omitido (imagen o color no válidos)")
-            continue
-        X, Y = C.cell_center_px(wm, icon["x"], icon["y"])
-        for zk in zooms.get(icon["mapa"], []):
-            escala = float(zk)
-            cols = C.tile_count(wm["totalWidth"], escala)
-            for path, pos in C.tile_placements(icon["mapa"], zk, escala, cols, X, Y, art.width):
-                if path in bundle.tex:
-                    if path not in tiles:
-                        tiles[path] = bundle.decode(path)
-                    tiles[path][1].paste(art, pos, art)
-        applied += 1
+        for (x, y), entries in C.cell_entries(cfg, capas, wm_id).items():
+            slots = C.grid_slots(len(entries), base, entries[0]["tamano"])
+            cx, cy = C.cell_center_px(wm, x, y)
+            for entry, (dx, dy, size) in zip(entries, slots):
+                key = (json.dumps(entry["estilo"], sort_keys=True), size, entry["bajo_tierra"])
+                if key not in arts:
+                    art = C.render_icon(entry["estilo"], size, img_dir, game_dir)
+                    arts[key] = C.mark_underground(art) if art and entry["bajo_tierra"] else art
+                art = arts[key]
+                if art is None:
+                    what = f"«{entry['nombre']}»" if entry["clave"] else f"icono en [{x},{y}]"
+                    why = "no encuentro su icono" if entry["clave"] else "imagen o color no válidos"
+                    if what not in warned:
+                        warned.add(what)
+                        log(f"  Aviso: {what} omitido ({why})")
+                    continue
+                for zk in zooms[wm_id]:
+                    escala = float(zk)
+                    cols = C.tile_count(wm["totalWidth"], escala)
+                    for path, pos in C.tile_placements(wm_id, zk, escala, cols, cx + dx, cy + dy, art.width):
+                        if path in bundle.tex:
+                            if path not in tiles:
+                                tiles[path] = bundle.decode(path)
+                            tiles[path][1].paste(art, pos, art)
+                applied += 1
     log(f"  {applied} iconos dibujados en {len(tiles)} teselas")
     return tiles, applied
 
@@ -255,12 +271,17 @@ def ejecutar(root=C.HERE, preview=False, log=print, config_lock=None):
         b_bundle = os.path.join(pp["backup"], C.BUNDLE_NAME)
         orig_cat = C.read_bytes(os.path.join(pp["backup"], C.CATALOG_NAME))
 
+        capas = None
+        if cfg["capas"]:
+            import capas as capas_mod   # lee los datos del juego; solo hace falta con capas activas
+            capas = capas_mod.ensure_capas(root, log)
         log("Leyendo catálogo y datos de mapas...")
         index = build_index(orig_cat)
         worldmaps = load_worldmaps(game["worldmaps_data"])
         log("Abriendo el bundle del mapamundi (tarda un poco)...")
         with WorldmapBundle(b_bundle, index) as bundle:
-            tiles, applied = draw_icons(cfg, worldmaps, zooms_from_index(index), bundle, pp["imagenes"], log)
+            tiles, applied = draw_icons(cfg, worldmaps, zooms_from_index(index), bundle, pp["imagenes"], log,
+                                        capas, os.path.join(pp["cache"], "iconos_juego"))
             if preview:
                 write_preview(root, tiles, log)
                 return True
