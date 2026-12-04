@@ -85,9 +85,13 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 // ------------------------------------------------------------ datos
+let version = null, conflicto = false;
 async function load() {
-  const r = await fetch("/api/datos");
-  D = await r.json();
+  let r, d;
+  try { r = await fetch("/api/datos"); d = await r.json(); }
+  catch (e) { setEstado("No puedo conectar con el editor. ¿Está abierta su ventana?", true); return; }
+  if (!r.ok) { setEstado(d.error || "Error al cargar los datos", true); return; }
+  D = d; version = d.version;
   const sel = $("selMapa");
   for (const id of Object.keys(D.worldmaps).sort((a, b) => a - b)) {
     const o = document.createElement("option");
@@ -97,17 +101,24 @@ async function load() {
   sel.value = wmId;
   fit(); renderSide(); draw();
 }
-let saveTimer = null;
+let saveTimer = null, pending = null;
+async function saveNow() {          // devuelve true si los datos quedaron guardados
+  clearTimeout(saveTimer); saveTimer = null;
+  if (conflicto) return false;
+  try {
+    const r = await fetch("/api/datos", { method: "PUT", body: JSON.stringify(D.config),
+      headers: {"Content-Type": "application/json", "If-Match": version} });
+    const d = await r.json();
+    if (r.status === 409) { conflicto = true; throw new Error(d.error); }
+    if (!r.ok) throw new Error(d.error || r.status);
+    version = d.version; setEstado("Guardado"); return true;
+  } catch (e) { setEstado("No se ha podido guardar: " + e.message, true); return false; }
+}
 function save() {
+  if (conflicto) { setEstado("Los datos han cambiado en otra pestaña o fuera del editor. Recarga la página.", true); return; }
   setEstado("Guardando…");
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    try {
-      const r = await fetch("/api/datos", { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(D.config) });
-      if (!r.ok) throw new Error((await r.json()).error || r.status);
-      setEstado("Guardado");
-    } catch (e) { setEstado("No se ha podido guardar: " + e.message, true); }
-  }, 300);
+  saveTimer = setTimeout(() => { pending = saveNow(); }, 300);
 }
 function setEstado(t, err) { const e = $("estado"); e.textContent = t; e.className = err ? "err" : ""; }
 const wm = () => D.worldmaps[wmId];
@@ -327,8 +338,11 @@ $("btnAplicar").onclick = async () => {
   b.disabled = true; b.textContent = "Aplicando…";
   log.style.display = "block"; txt.textContent = "Aplicando los iconos al juego (puede tardar uno o dos minutos)…";
   try {
-    clearTimeout(saveTimer);
-    await fetch("/api/datos", { method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(D.config) });
+    if (pending) await pending;                       // un guardado ya en marcha
+    if (!(await saveNow())) {
+      txt.textContent = $("estado").textContent + "\n\n✘ No se ha aplicado: primero hay que guardar los cambios.";
+      b.disabled = false; b.textContent = "Aplicar al juego"; return;
+    }
     const r = await (await fetch("/api/aplicar", { method: "POST" })).json();
     txt.textContent = r.log.join("\n") + (r.ok ? "\n\n✔ Hecho. Abre Dofus para verlos." : "\n\n✘ No se ha aplicado.");
   } catch (e) { txt.textContent = "Error de conexión con el editor: " + e.message; }

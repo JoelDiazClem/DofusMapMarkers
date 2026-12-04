@@ -31,22 +31,36 @@ def _valid_config(cfg):
 def make_server(root, port):
     config_path = os.path.join(root, "iconos.json")
     apply_lock = threading.Lock()
+    config_lock = threading.Lock()   # todas las lecturas/escrituras de iconos.json
+
+    def version():
+        import hashlib
+        with open(config_path, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()
 
     def read_config():
-        cfg = json.load(open(config_path, encoding="utf-8"))
-        if P.migrate_config(cfg):
-            write_config(cfg)
-        return cfg
-
-    def write_config(cfg):
-        tmp = config_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, config_path)
+        """(config, version). Lanza ValueError con un mensaje legible si el archivo esta roto."""
+        with config_lock:
+            try:
+                cfg = json.load(open(config_path, encoding="utf-8"))
+            except ValueError as e:
+                raise ValueError(f"iconos.json no es valido ({e}). Corrigelo o restauralo desde git.")
+            if P.migrate_config(cfg):
+                P.write_json_atomic(config_path, cfg)
+            return cfg, version()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
+
+        def _allowed(self):
+            """Solo el propio editor: bloquea otras webs (CSRF) y DNS rebinding."""
+            port = self.server.server_address[1]
+            hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            if self.headers.get("Host") not in hosts:
+                return False
+            origin = self.headers.get("Origin")
+            return origin is None or origin in {"http://" + h for h in hosts}
 
         def _send(self, status, body, ctype="application/json; charset=utf-8"):
             if isinstance(body, (dict, list)):
@@ -71,6 +85,8 @@ def make_server(root, port):
             return json.loads(self.rfile.read(n) or b"null")
 
         def do_GET(self):
+            if not self._allowed():
+                return self._send(403, {"error": "prohibido"})
             u = urllib.parse.urlparse(self.path)
             p = u.path
             if p in ("/", "/index.html"):
@@ -84,7 +100,11 @@ def make_server(root, port):
                 imgs = sorted(f for f in os.listdir(img_dir) if f.lower().endswith(".png")) \
                     if os.path.isdir(img_dir) else []
                 wm_path = os.path.join(root, "cache", "worldmaps.json")
-                return self._send(200, {"config": read_config(),
+                try:
+                    cfg, ver = read_config()
+                except ValueError as e:
+                    return self._send(500, {"error": str(e)})
+                return self._send(200, {"config": cfg, "version": ver,
                                         "worldmaps": json.load(open(wm_path)),
                                         "imagenes": imgs})
             if p == "/api/icono.png":
@@ -101,6 +121,8 @@ def make_server(root, port):
             self._send(404, {"error": "no encontrado"})
 
         def do_PUT(self):
+            if not self._allowed():
+                return self._send(403, {"error": "prohibido"})
             if self.path != "/api/datos":
                 return self._send(404, {"error": "no encontrado"})
             try:
@@ -109,10 +131,24 @@ def make_server(root, port):
                 return self._send(400, {"error": "JSON no valido"})
             if not _valid_config(cfg):
                 return self._send(400, {"error": "faltan 'tipos' o 'iconos'"})
-            write_config(cfg)
-            self._send(200, {"ok": True})
+            with config_lock:
+                try:
+                    current = json.load(open(config_path, encoding="utf-8"))
+                except ValueError:
+                    current = {}
+                if "carpeta_juego" in current and cfg.get("carpeta_juego") != current["carpeta_juego"]:
+                    return self._send(400, {"error": "la carpeta del juego no se cambia desde el editor"})
+                expected = self.headers.get("If-Match")
+                if expected is not None and expected != version():
+                    return self._send(409, {"error": "Los datos han cambiado en otra pestana o fuera del editor. "
+                                                     "Recarga la pagina."})
+                P.write_json_atomic(config_path, cfg)
+                ver = version()
+            self._send(200, {"ok": True, "version": ver})
 
         def do_POST(self):
+            if not self._allowed():
+                return self._send(403, {"error": "prohibido"})
             if self.path != "/api/aplicar":
                 return self._send(404, {"error": "no encontrado"})
             lines = []

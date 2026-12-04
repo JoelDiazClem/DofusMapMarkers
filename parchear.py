@@ -193,11 +193,23 @@ def load_config():
     return json.load(open(CONFIG, encoding="utf-8"))
 
 
+def write_json_atomic(path, obj):
+    """Escribe en un temporal unico de la misma carpeta y lo mueve encima: nunca queda a medias."""
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def save_config(cfg):
-    tmp = CONFIG + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, CONFIG)
+    write_json_atomic(CONFIG, cfg)
 
 
 # ---------------------------------------------------------------- iconos
@@ -222,9 +234,10 @@ def star_points(cx, cy, r_out, r_in, n=5):
 def render_icon(icon, size):
     """Devuelve una imagen RGBA cuadrada de lado `size` con el icono centrado."""
     if icon.get("imagen"):
-        p = icon["imagen"]
-        if not os.path.isabs(p):
-            p = os.path.join(HERE, "imagenes", p)
+        name = str(icon["imagen"])
+        if os.path.basename(name) != name or name in (".", ".."):
+            return None  # solo nombres de archivo dentro de imagenes/
+        p = os.path.join(HERE, "imagenes", name)
         try:
             im = Image.open(p).convert("RGBA")
         except OSError:

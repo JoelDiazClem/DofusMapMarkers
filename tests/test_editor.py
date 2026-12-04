@@ -96,6 +96,99 @@ def test_path_traversal(server):
     assert st == 404
 
 
+def raw(url, method="GET", body=None, headers=None):
+    data = body if isinstance(body, bytes) else (json.dumps(body).encode() if body is not None else None)
+    r = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(r) as resp:
+            return resp.status, json.loads(resp.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"null")
+        except ValueError:
+            return e.code, None
+
+
+# --- Fix 1: solo accesible desde el propio editor
+def test_foreign_host_rejected(server):
+    url, _ = server
+    st, _ = raw(url + "/api/datos", headers={"Host": "evil.example:8765"})
+    assert st == 403
+
+
+def test_foreign_origin_cannot_apply(server, monkeypatch):
+    url, _ = server
+    called = []
+    monkeypatch.setattr(P, "aplicar", lambda log=print: called.append(1) or True)
+    st, _ = raw(url + "/api/aplicar", "POST", b"", {"Origin": "http://evil.example"})
+    assert st == 403
+    assert called == []
+
+
+def test_foreign_origin_cannot_put(server):
+    url, root = server
+    st, _ = raw(url + "/api/datos", "PUT", dict(CFG, iconos=[]),
+                {"Origin": "http://evil.example", "Content-Type": "application/json"})
+    assert st == 403
+    assert json.loads((root / "iconos.json").read_text(encoding="utf-8"))["iconos"] != []
+
+
+def test_put_cannot_change_game_folder(server):
+    url, root = server
+    st, _ = raw(url + "/api/datos", "PUT", dict(CFG, carpeta_juego="C:/Windows"),
+                {"Content-Type": "application/json"})
+    assert st == 400
+    assert json.loads((root / "iconos.json").read_text(encoding="utf-8"))["carpeta_juego"] == "C:/x"
+
+
+def test_render_icon_rejects_paths_outside_imagenes(tmp_path):
+    png = tmp_path / "fuera.png"
+    Image.new("RGBA", (4, 4), "red").save(png)
+    assert P.render_icon({"imagen": str(png)}, 26) is None
+    assert P.render_icon({"imagen": "../iconos.json"}, 26) is None
+
+
+# --- Fix 2: varias pestañas / guardados simultáneos
+def test_put_stale_version_409(server):
+    url, root = server
+    st, d = raw(url + "/api/datos")
+    v = d["version"]
+    st, d2 = raw(url + "/api/datos", "PUT", dict(CFG, iconos=[]),
+                 {"Content-Type": "application/json", "If-Match": v})
+    assert st == 200 and d2["version"] != v
+    st, _ = raw(url + "/api/datos", "PUT", CFG, {"Content-Type": "application/json", "If-Match": v})
+    assert st == 409
+    assert json.loads((root / "iconos.json").read_text(encoding="utf-8"))["iconos"] == []
+
+
+def test_concurrent_puts_leave_valid_json(server):
+    url, root = server
+    big = dict(CFG, iconos=[{"x": i, "y": -i, "mapa": 1, "tipo": "t1"} for i in range(3000)])
+    errs = []
+
+    def put(n):
+        try:
+            raw(url + "/api/datos", "PUT", dict(big, tamano_por_defecto=n), {"Content-Type": "application/json"})
+        except Exception as e:  # noqa
+            errs.append(e)
+
+    ths = [threading.Thread(target=put, args=(n,)) for n in range(12)]
+    [t.start() for t in ths]
+    [t.join() for t in ths]
+    d = json.loads((root / "iconos.json").read_text(encoding="utf-8"))
+    assert len(d["iconos"]) == 3000
+    assert not [f for f in os.listdir(root) if f.endswith(".tmp")]
+
+
+# --- Fix 3: iconos.json roto
+def test_datos_broken_json_reports_error(server):
+    url, root = server
+    (root / "iconos.json").write_text("{ esto no es json")
+    st, d = raw(url + "/api/datos")
+    assert st == 500
+    assert "iconos.json" in d["error"]
+
+
 def test_index(server):
     url, _ = server
     st, ct, body = req(url + "/")
