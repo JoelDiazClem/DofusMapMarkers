@@ -57,6 +57,15 @@
   .form input[type=color] { width:48px; height:32px; padding:2px; }
   .form .line { display:flex; gap:10px; align-items:flex-end; }
   #prev { display:flex; justify-content:center; align-items:center; height:80px; background:var(--field); border-radius:6px; margin-top:12px; }
+  details { border-top:1px solid var(--line); padding:4px 0; }
+  summary { cursor:pointer; padding:8px 4px; font-weight:600; }
+  summary .muted { font-weight:400; }
+  label.row { cursor:pointer; }
+  label.row:hover { background:var(--field); }
+  .row input[type=checkbox] { width:18px; height:18px; margin:0; flex:none; accent-color:var(--accent); cursor:pointer; }
+  .row img.capa { width:20px; height:20px; }
+  .tag { color:var(--accent); font-size:12px; white-space:nowrap; }
+  .capextra { display:flex; align-items:center; gap:8px; margin:-4px 0 6px 34px; }
   #log { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); width:min(640px,90%); max-height:45%; overflow:auto; background:#0f1014; border:1px solid var(--edge); border-radius:8px; padding:12px 14px; font:12px/1.5 Consolas,monospace; white-space:pre-wrap; box-shadow:0 8px 24px rgba(0,0,0,.5); }
   #log[hidden] { display:none; }
   #log .x { float:right; margin-left:8px; }
@@ -68,6 +77,7 @@
     input[type=color] { width:56px; }
     input[type=range] { height:44px; }
     .row { min-height:44px; }
+    summary { min-height:44px; display:flex; align-items:center; gap:6px; }
   }
 </style>
 </head>
@@ -89,13 +99,15 @@
     <div id="coord" aria-hidden="true"></div>
     <div id="log" hidden aria-live="polite"><button class="x" type="button" id="logCerrar">Cerrar</button><div id="logTxt"></div></div>
   </main>
-  <aside aria-label="Panel de la casilla y de los tipos">
+  <aside aria-label="Panel de la casilla, los tipos y las capas">
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tab-casilla" aria-controls="pane-casilla" aria-selected="true" data-tab="casilla">Casilla</button>
       <button type="button" role="tab" id="tab-tipos" aria-controls="pane-tipos" aria-selected="false" data-tab="tipos" tabindex="-1">Tipos</button>
+      <button type="button" role="tab" id="tab-capas" aria-controls="pane-capas" aria-selected="false" data-tab="capas" tabindex="-1">Capas</button>
     </div>
     <div class="pane" id="pane-casilla" role="tabpanel" aria-labelledby="tab-casilla"></div>
     <div class="pane" id="pane-tipos" role="tabpanel" aria-labelledby="tab-tipos" hidden></div>
+    <div class="pane" id="pane-capas" role="tabpanel" aria-labelledby="tab-capas" hidden></div>
   </aside>
 </div>
 <script>
@@ -112,6 +124,15 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 let version = null, conflicto = false;
+let L = null, layerErr = "";   // {capas, estilos} de /api/capas, o el aviso si no están
+async function loadCapas() {
+  try {
+    const r = await fetch("/api/capas"), d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    L = d;
+  } catch (e) { layerErr = e.message || "No se han podido cargar las capas."; }
+  invalidate(); renderSide(); draw();
+}
 async function load() {
   setEstado("Cargando datos…");
   let r, d;
@@ -128,6 +149,7 @@ async function load() {
   sel.value = wmId;
   setEstado("");
   fit(); renderSide(); draw();
+  loadCapas();
 }
 
 // Los guardados van en cola: cada uno sale con la versión que devolvió el anterior.
@@ -147,6 +169,7 @@ async function doSave() {
 }
 function saveNow() { clearTimeout(saveTimer); saveTimer = null; return (saveChain = saveChain.then(doSave)); }
 function save() {
+  invalidate();
   if (conflicto) { setEstado("Los datos han cambiado en otra pestaña o fuera del editor. Recarga la página.", true); return; }
   setEstado("Guardando…");
   clearTimeout(saveTimer);
@@ -169,10 +192,81 @@ const sizeOf = t => t.tamano || D.config.tamano_por_defecto;
 // Los iconos los dibuja el servidor con el mismo código que el parcheo.
 function styleOf(t) { const s = {...t}; delete s.nombre; return s; }
 function iconURL(t) { return "/api/icono.png?" + new URLSearchParams({ estilo: JSON.stringify(styleOf(t)), tamano: sizeOf(t) }); }
-function iconImg(t) {
-  const url = iconURL(t);
+
+function styleURL(st, size) { return "/api/icono.png?" + new URLSearchParams({ estilo: JSON.stringify(st), tamano: size }); }
+function img(url) {
   if (!iconCache.has(url)) { const im = new Image(); im.onload = draw; im.src = url; iconCache.set(url, im); }
   return iconCache.get(url);
+}
+function entryImg(e, size) {
+  return img(e.estilo.juego ? "/cache/iconos_juego/" + encodeURIComponent(e.estilo.imagen) : styleURL(e.estilo, size));
+}
+
+// Igual que comun.grid_slots: 1 icono a su tamaño, 2-4 al 75 % en 2×2, 5-9 al 60 % en 3×3, como mucho 9.
+function gridSlots(n, base, ownSize) {
+  n = Math.min(n, 9);
+  if (n <= 1) return n ? [[0, 0, ownSize || base]] : [];
+  const [side, f] = n <= 4 ? [2, 0.75] : [3, 0.6], s = pyRound(base * f);
+  const off = [...Array(side).keys()].map(k => (k - (side - 1) / 2) * s), out = [];
+  for (const dy of off) for (const dx of off) out.push([dx, dy, s]);
+  return out.slice(0, n);
+}
+function pyRound(v) { const r = Math.round(v); return (Math.abs(v % 1) === 0.5 && r % 2) ? r - 1 : r; }  // como round() de Python
+
+const capaOf = key => { const [kind, id] = key.split(":"); return { kind, id }; };
+function layerPoints(key) {
+  const c = L.capas, { kind, id } = capaOf(key);
+  if (kind === "recurso") { const r = c.recursos[id]; return (r.posiciones[wmId] || []).map(p => [p[0], p[1], p[2] === 1, r.nombre]); }
+  if (kind === "pesca") return (c.pesca.posiciones[wmId] || []).map(p => [p[0], p[1], p[2] === 1, c.pesca.nombre]);
+  const cat = c.categorias.find(x => String(x.id) === id);
+  return (cat.marcadores[wmId] || []).map(p => [p[0], p[1], false, p[2] || cat.nombre]);
+}
+// Igual que comun.cell_entries: iconos propios primero y luego las capas activas en el orden en que se activaron.
+let entries = null;
+function invalidate() { entries = null; }
+function cellEntries() {
+  if (entries) return entries;
+  entries = new Map();
+  const add = (x, y, e) => { const k = x + "," + y; (entries.get(k) || entries.set(k, []).get(k)).push(e); };
+  for (const ic of iconsHere()) {
+    const t = tipos()[ic.tipo]; if (!t) continue;
+    add(ic.x, ic.y, { estilo: styleOf(t), tamano: t.tamano || null, bajo: false, nombre: t.nombre, clave: null });
+  }
+  if (!L) return entries;
+  const hidden = new Set(D.config.capas_ocultas);
+  for (const key of D.config.capas) {
+    const st = L.estilos[key]; if (!st || hidden.has(key)) continue;
+    for (const [x, y, bajo, nombre] of layerPoints(key)) {
+      const here = entries.get(x + "," + y) || [], same = here.find(e => e.clave === key);
+      if (!same) add(x, y, { estilo: st, tamano: null, bajo, nombre, clave: key });
+      else { same.bajo = same.bajo && bajo; if (!same.nombre.split(" · ").includes(nombre)) same.nombre += " · " + nombre; }
+    }
+  }
+  return entries;
+}
+function drawUnderground(x, y, s) {   // igual que comun.mark_underground
+  const d = Math.max(4, pyRound(s * 0.4));
+  ctx.beginPath(); ctx.arc(x + s - 1 - d / 2, y + s - 1 - d / 2, d / 2, 0, 2 * Math.PI);
+  ctx.fillStyle = "#202020"; ctx.fill(); ctx.lineWidth = Math.max(1, Math.floor(d / 6)); ctx.strokeStyle = "#fff"; ctx.stroke();
+}
+function drawEntries(r) {
+  const m = wm(), cw = m.mapWidth * view.s, base = D.config.tamano_por_defecto;
+  for (const [k, list] of cellEntries()) {
+    const [cx, cy] = k.split(",").map(Number);
+    const [px, py, w, h] = cellRect(cx, cy), [x, y] = toScreen(px + w / 2, py + h / 2);
+    if (x < -64 || y < -64 || x > r.width + 64 || y > r.height + 64) continue;
+    const slots = gridSlots(list.length, base, list[0].tamano);
+    list.slice(0, 9).forEach((e, i) => {
+      const [dx, dy, s] = slots[i];
+      if (cw < 6 && e.clave) {    // muy alejado: un punto por capa para no tapar el mapa
+        ctx.fillStyle = e.estilo.juego ? "#e8a33a" : e.estilo.color; ctx.fillRect(x + dx / 4 - 1.5, y + dy / 4 - 1.5, 3, 3); return;
+      }
+      const im = entryImg(e, s); if (!im.complete || !im.naturalWidth) return;
+      const ix = Math.round(x + dx - s / 2), iy = Math.round(y + dy - s / 2);
+      ctx.drawImage(im, ix, iy, s, s);
+      if (e.bajo) drawUnderground(ix, iy, s);
+    });
+  }
 }
 
 function resize() {
@@ -240,16 +334,7 @@ function draw() {
     ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.strokeRect(x, y, w * view.s, h * view.s);
   }
   ctx.setLineDash([]);
-  // varios iconos en la misma casilla se reparten un poco para que no se tapen
-  const byCell = new Map();
-  for (const ic of iconsHere()) { const k = ic.x + "," + ic.y; (byCell.get(k) || byCell.set(k, []).get(k)).push(ic); }
-  for (const list of byCell.values()) list.forEach((ic, i) => {
-    const t = tipos()[ic.tipo]; if (!t) return;
-    const im = iconImg(t); if (!im.complete || !im.naturalWidth) return;
-    const [px, py, w, h] = cellRect(ic.x, ic.y), [x, y] = toScreen(px + w / 2, py + h / 2);
-    const off = (i - (list.length - 1) / 2) * im.naturalWidth * 0.6;
-    ctx.drawImage(im, x - im.naturalWidth / 2 + off, y - im.naturalHeight / 2);
-  });
+  drawEntries(r);
   if (cv.matches(":focus-visible")) drawFocus(r);
 }
 function drawFocus(r) {
@@ -315,7 +400,7 @@ cv.addEventListener("keydown", e => {
     const first = $("pane-casilla").querySelector("button"); if (first) first.focus();
   }
 });
-$("selMapa").addEventListener("change", e => { wmId = e.target.value; selected = null; $("coord").textContent = ""; fit(); renderSide(); draw(); });
+$("selMapa").addEventListener("change", e => { wmId = e.target.value; selected = null; invalidate(); $("coord").textContent = ""; fit(); renderSide(); draw(); });
 addEventListener("resize", resize);
 addEventListener("keydown", e => { if (e.key === "Escape" && !$("log").hidden) { $("log").hidden = true; $("btnAplicar").focus(); } });
 $("logCerrar").onclick = () => { $("log").hidden = true; $("btnAplicar").focus(); };
@@ -337,7 +422,7 @@ TABS.forEach((b, i) => {
   };
 });
 
-function renderSide() { renderCasilla(); renderTipos(); }
+function renderSide() { renderCasilla(); renderTipos(); renderCapas(); }
 
 function renderCasilla() {
   const p = $("pane-casilla");
@@ -350,6 +435,9 @@ function renderCasilla() {
     return `<div class="row">${t ? `<img src="${iconURL(t)}" alt="" width="26" height="26">` : ""}<span class="n">${esc(t ? t.nombre : "(tipo borrado)")}</span>
             <button type="button" class="danger" data-quitar="${idx}" aria-label="Quitar ${esc(t ? t.nombre : "icono")}">Quitar</button></div>`;
   }).join("") : `<p class="muted">Esta casilla aún no tiene iconos.</p>`;
+  const enCapas = (cellEntries().get(selected.x + "," + selected.y) || []).filter(e => e.clave);
+  if (enCapas.length) h += `<h3>En las capas</h3>` + enCapas.map(e =>
+    `<div class="row"><span class="n">${esc(e.nombre)}${e.bajo ? ` <span class="muted">(bajo tierra)</span>` : ""}</span></div>`).join("");
   const ids = Object.keys(tipos());
   h += `<h3>Añadir un icono</h3>`;
   h += ids.length ? ids.map(id => `<button type="button" class="row" data-poner="${esc(id)}"><img src="${iconURL(tipos()[id])}" alt="" width="26" height="26"><span class="n">${esc(tipos()[id].nombre)}</span></button>`).join("")
@@ -424,6 +512,78 @@ function refreshList() {   // refresca la lista sin rehacer el formulario, para 
     const t = tipos()[r.dataset.edit]; if (!t) return;
     r.querySelector("img").src = iconURL(t); r.querySelector(".n").textContent = t.nombre;
   });
+}
+
+const openGroups = new Set();
+function capaRow(key, nombre, iconSrc, extra) {
+  const id = "cap-" + key.replace(":", "-"), on = D.config.capas.includes(key);
+  return `<div class="capline"><label class="row" for="${id}"><input type="checkbox" id="${id}" data-capa="${esc(key)}" ${on ? "checked" : ""}>
+    <img class="capa" src="${iconSrc}" alt="" width="20" height="20"><span class="n">${esc(nombre)}</span></label>${extra ? `<div class="capextra">${extra}</div>` : ""}</div>`;
+}
+function resIcon(key) { return "/cache/iconos_juego/" + encodeURIComponent(L.estilos[key].imagen); }
+function renderCapas() {
+  const p = $("pane-capas");
+  if (!D) return;
+  if (!L) { p.innerHTML = `<h2>Capas</h2><p class="${layerErr ? "" : "muted"}">${esc(layerErr || "Cargando las capas…")}</p>`; return; }
+  const c = L.capas, hidden = new Set(D.config.capas_ocultas), active = new Set(D.config.capas);
+  const group = (gid, title, count, body) => `<details data-grupo="${gid}" ${openGroups.has(gid) ? "open" : ""}>
+    <summary>${esc(title)} <span class="muted">${count}</span></summary>${body}</details>`;
+  let h = `<h2>Capas</h2><p class="muted">Lo que marques se ve en el mapa y se pinta en el juego al pulsar «Aplicar».</p>`;
+  for (const o of c.oficios) {
+    const keys = o.recursos.map(r => "recurso:" + r).filter(k => L.estilos[k] && !hidden.has(k));
+    if (!keys.length) continue;
+    const n = keys.filter(k => active.has(k)).length;
+    let body = `<div class="capline"><label class="row" for="of-${o.id}"><input type="checkbox" id="of-${o.id}" data-oficio="${o.id}" ${n === keys.length ? "checked" : ""}>
+      <span class="n">Todos los recursos de ${esc(o.nombre)}</span></label></div>`;
+    body += keys.map(k => {
+      const r = c.recursos[capaOf(k).id], dudoso = r.confianza === "media";
+      return capaRow(k, r.nombre, resIcon(k), dudoso ? `<span class="tag">por confirmar</span>
+        <button type="button" data-ocultar="${esc(k)}" aria-label="Ocultar ${esc(r.nombre)}">Ocultar</button>` : "");
+    }).join("");
+    h += group("oficio-" + o.id, o.nombre, `${n}/${keys.length}`, body);
+  }
+  if (L.estilos.pesca) h += group("pesca", "Pesca", active.has("pesca") ? "1/1" : "0/1",
+    capaRow("pesca", c.pesca.nombre, styleURL(L.estilos.pesca, 20)));
+  const cats = c.categorias.filter(x => L.estilos["categoria:" + x.id]);
+  h += group("marcadores", "Marcadores del mapa", `${cats.filter(x => active.has("categoria:" + x.id)).length}/${cats.length}`,
+    cats.map(x => capaRow("categoria:" + x.id, x.nombre, styleURL(L.estilos["categoria:" + x.id], 20))).join(""));
+  const ocultos = D.config.capas_ocultas.filter(k => c.recursos[capaOf(k).id]);
+  if (ocultos.length) h += group("ocultos", "Ocultos", ocultos.length, ocultos.map(k =>
+    `<div class="row"><span class="n">${esc(c.recursos[capaOf(k).id].nombre)}</span>
+     <button type="button" data-mostrar="${esc(k)}" aria-label="Mostrar ${esc(c.recursos[capaOf(k).id].nombre)}">Mostrar</button></div>`).join(""));
+  p.innerHTML = h;
+
+  for (const o of c.oficios) {   // casilla de oficio a medias: estado mixto
+    const box = $("of-" + o.id); if (!box) continue;
+    const keys = o.recursos.map(r => "recurso:" + r).filter(k => L.estilos[k] && !hidden.has(k)), n = keys.filter(k => active.has(k)).length;
+    box.indeterminate = n > 0 && n < keys.length;
+    box.onchange = () => {
+      D.config.capas = box.checked ? D.config.capas.concat(keys.filter(k => !active.has(k)))
+                                   : D.config.capas.filter(k => !keys.includes(k));
+      capasChanged(box.id);
+    };
+  }
+  p.querySelectorAll("details").forEach(d => d.ontoggle = () => d.open ? openGroups.add(d.dataset.grupo) : openGroups.delete(d.dataset.grupo));
+  p.querySelectorAll("[data-capa]").forEach(b => b.onchange = () => {
+    const k = b.dataset.capa;
+    D.config.capas = D.config.capas.filter(x => x !== k).concat(b.checked ? [k] : []);
+    capasChanged(b.id);
+  });
+  p.querySelectorAll("[data-ocultar]").forEach(b => b.onclick = () => {
+    const k = b.dataset.ocultar;
+    D.config.capas_ocultas = D.config.capas_ocultas.filter(x => x !== k).concat([k]);
+    openGroups.add("ocultos"); capasChanged(null, `[data-mostrar="${CSS.escape(k)}"]`);
+  });
+  p.querySelectorAll("[data-mostrar]").forEach(b => b.onclick = () => {
+    const k = b.dataset.mostrar;
+    D.config.capas_ocultas = D.config.capas_ocultas.filter(x => x !== k);
+    capasChanged("cap-" + k.replace(":", "-"));
+  });
+}
+function capasChanged(focusId, focusSel) {   // guarda, redibuja y devuelve el foco al mismo control
+  save(); renderCapas(); renderCasilla(); draw();
+  const el = focusId ? $(focusId) : focusSel ? $("pane-capas").querySelector(focusSel) : null;
+  if (el) el.focus();
 }
 
 $("btnAplicar").onclick = async () => {
