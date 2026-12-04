@@ -58,12 +58,22 @@ def make_server(root, port):
             self.end_headers()
             self.wfile.write(body)
 
-        def _file(self, base, rel):
+        def _file(self, base, rel, cache="no-cache"):
             full = _safe_join(base, rel)
             if not full or not os.path.isfile(full):
                 return self._send(404, {"error": "no encontrado"})
             ext = os.path.splitext(full)[1].lower()
-            self._send(200, C.read_bytes(full), TYPES.get(ext, "application/octet-stream"), "no-cache")
+            self._send(200, C.read_bytes(full), TYPES.get(ext, "application/octet-stream"), cache)
+
+        def _capas(self):
+            try:
+                capas = C.read_json(os.path.join(pp["cache"], "capas.json"))
+                keys = ([f"recurso:{r}" for r in capas["recursos"]] + ["pesca"]
+                        + [f"categoria:{c['id']}" for c in capas["categorias"]])
+                estilos = {k: st for k in keys if (st := C.layer_style(k, capas))}
+            except (OSError, ValueError, KeyError, TypeError):
+                return self._send(503, {"error": "Las capas no están preparadas. Cierra el editor y vuelve a abrirlo."})
+            self._send(200, {"capas": capas, "estilos": estilos})
 
         def _body(self):
             n = int(self.headers.get("Content-Length") or 0)
@@ -109,6 +119,12 @@ def make_server(root, port):
                 return self._file(os.path.join(pp["cache"], "tiles"), u.path[len("/tiles/"):])
             if u.path.startswith("/imagenes/"):
                 return self._file(pp["imagenes"], u.path[len("/imagenes/"):])
+            if u.path.startswith("/cache/iconos_juego/"):
+                # los iconos de un objeto no cambian con el mismo nombre de archivo
+                return self._file(os.path.join(pp["cache"], "iconos_juego"), u.path[len("/cache/iconos_juego/"):],
+                                  "max-age=3600")
+            if u.path == "/api/capas":
+                return self._capas()
             if u.path == "/api/datos":
                 return self._datos()
             if u.path == "/api/icono.png":
@@ -180,6 +196,11 @@ def main(root=C.HERE):
         print("No puedo preparar el mapa:", C.mensaje_oserror(e) if isinstance(e, OSError) else e)
         input("Pulsa Intro para cerrar.")
         return
+    try:
+        import capas
+        capas.ensure_capas(root)
+    except Exception as e:  # sin capas el editor sigue sirviendo para los iconos propios
+        print("No puedo preparar las capas de recursos:", C.mensaje_oserror(e) if isinstance(e, OSError) else e)
     print(f"Editor en {url}  (cierra esta ventana para salir)")
     webbrowser.open(url)
     try:

@@ -254,3 +254,44 @@ def test_datos_sends_size_limits(server):
     url, _ = server
     st, d = raw(url + "/api/datos")
     assert d["limites"] == {"tamano_min": C.MIN_SIZE, "tamano_max": C.MAX_SIZE}
+
+
+CAPAS = {"oficios": [], "recursos": {"303": {"nombre": "Fresno", "icono": "iconos_juego/9.png", "confianza": "media",
+                                             "posiciones": {"1": [[0, 0]]}}},
+         "pesca": {"nombre": "Zona de pesca", "posiciones": {"1": [[0, 0]]}},
+         "categorias": [{"id": 4, "nombre": "Varios", "marcadores": {}}], "firma": {"formato": 1}}
+
+
+def test_capas_endpoint(server):
+    url, root = server
+    (root / "cache" / "capas.json").write_text(json.dumps(CAPAS), encoding="utf-8")
+    st, ctype, body = req(url + "/api/capas")
+    d = json.loads(body)
+    assert st == 200 and d["capas"]["recursos"]["303"]["nombre"] == "Fresno"
+    assert d["estilos"]["pesca"] == C.PESCA_STYLE
+    assert d["estilos"]["recurso:303"] == {"imagen": "9.png", "juego": True}
+    assert d["estilos"]["categoria:4"]["texto"] == "V"
+
+
+def test_capas_missing_is_503_with_message(server):
+    url, _ = server
+    st, _, body = req(url + "/api/capas")
+    assert st == 503 and "Cierra el editor" in json.loads(body)["error"]
+
+
+def test_game_icon_served_and_traversal_blocked(server):
+    url, root = server
+    (root / "cache" / "iconos_juego").mkdir()
+    Image.new("RGBA", (4, 4)).save(root / "cache" / "iconos_juego" / "9.png")
+    with urllib.request.urlopen(url + "/cache/iconos_juego/9.png") as r:
+        assert r.status == 200 and r.headers["Content-Type"] == "image/png"
+    st, _, _ = req(url + "/cache/iconos_juego/..%2F..%2Ficonos.json")
+    assert st == 404
+
+
+def test_put_keeps_layers(server):
+    url, root = server
+    cfg = {**CFG, "capas": ["pesca", "recurso:303"], "capas_ocultas": ["recurso:650"]}
+    st, _, _ = req(url + "/api/datos", "PUT", cfg)
+    saved = json.loads((root / "iconos.json").read_text(encoding="utf-8"))
+    assert st == 200 and saved["capas"] == ["pesca", "recurso:303"] and saved["capas_ocultas"] == ["recurso:650"]
