@@ -45,9 +45,13 @@ def build():
     jobs = [{"id": 2, "nameId": 1}, {"id": 36, "nameId": 2}]
     items = {303: {"nameId": 10, "iconId": 77}, 400: {"nameId": 11, "iconId": 78}}
     job_of = {303: 2, 400: 36}
-    hints = [{"categoryId": 4, "nameId": 21, "x": -25, "y": 36, "worldMapId": 1}]
+    hints = [{"categoryId": 4, "nameId": 21, "x": -25, "y": 36, "worldMapId": 1, "gfx": 411},
+             {"categoryId": 4, "nameId": 21, "x": -20, "y": 30, "worldMapId": 1, "gfx": 411},
+             {"categoryId": 4, "nameId": 21, "x": -10, "y": 30, "worldMapId": 1, "gfx": 407}]
     cats = [{"id": 4, "nameId": 20}, {"id": 5, "nameId": 20}]
-    return capas.construir(maps_info, interactives, assign, {30}, jobs, items, job_of, hints, cats, TEXTS.get)
+    interactives[5] = [(31, 1)]   # un sitio de pesca con pez identificado y sin gráfico de zona
+    maps_info[5] = {"posX": 9, "posY": 9, "worldMap": 1}
+    return capas.construir(maps_info, interactives, assign, {30}, jobs, items, job_of, hints, cats, TEXTS.get, fish_job=36)
 
 
 def test_construir_resources_and_underground():
@@ -62,8 +66,10 @@ def test_construir_jobs_fishing_and_markers():
     c = build()
     assert c["oficios"] == [{"id": 2, "nombre": "Leñador", "recursos": [303]},
                             {"id": 36, "nombre": "Pescador", "recursos": [400]}]
-    assert c["pesca"] == {"nombre": "Zona de pesca", "posiciones": {"1": [[7, 7]]}}
-    assert c["categorias"] == [{"id": 4, "nombre": "Varios", "marcadores": {"1": [[-25, 36, "Arena"]]}}]
+    # la zona de pesca incluye también los sitios cuyo pez se conoce, y va con el oficio de pescador
+    assert c["pesca"] == {"nombre": "Zona de pesca", "oficio": 36, "posiciones": {"1": [[7, 7], [9, 9]]}}
+    assert c["categorias"] == [{"id": 4, "nombre": "Varios", "icono": "iconos_juego/hint_411.png", "marcadores": {
+        "1": [[-25, 36, "Arena", 411], [-20, 30, "Arena", 411], [-10, 30, "Arena", 407]]}}]
 
 
 def _root(tmp_path):
@@ -111,6 +117,8 @@ def test_firma_includes_texts(tmp_path):
         os.makedirs(tmp_path / folder, exist_ok=True)
         (tmp_path / folder / "catalog_1.0.hash").write_text("h")
     (tmp_path / "I18n").mkdir()
+    (tmp_path / ".." / "aa").mkdir(exist_ok=True)
+    (tmp_path / ".." / "aa" / "catalog.hash").write_text("h")
     (tmp_path / "I18n" / "es.bin").write_bytes(b"uno")
     a = capas.firma(str(tmp_path))
     (tmp_path / "I18n" / "es.bin").write_bytes(b"dos")

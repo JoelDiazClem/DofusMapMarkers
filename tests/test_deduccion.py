@@ -37,3 +37,13 @@ def test_fish_and_fishing_zone():
 def test_rare_gfx_ignored():
     assign, zone, _ = run()
     assert 13 not in assign and 13 not in zone
+
+
+def test_fishing_family_neighbours_become_fishing_zone():
+    gfx = {**GFX, 1030: Counter({4: 9}),            # vecino de 1021, pocas apariciones, el mejor candidato es un pez
+           1025: Counter({4: 4}),                   # vecino raro (<5) y solo en subzonas con peces
+           1026: Counter({1: 3}),                   # vecino raro pero en una subzona sin peces
+           2000: Counter({4: 9})}                   # lejos de cualquier gráfico de pesca conocido
+    _, zone, _ = D.asignar(gfx, RES_SUBS, JOB_OF)
+    assert {1030, 1025} <= zone
+    assert 1026 not in zone and 2000 not in zone

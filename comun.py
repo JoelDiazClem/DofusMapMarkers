@@ -387,23 +387,33 @@ def default_layer_style(key, capas):
     if kind == "categoria":
         for cat in capas.get("categorias", []):
             if str(cat["id"]) == ident:
-                return {"forma": "circulo", "color": CATEGORY_COLORS[(cat["id"] - 1) % len(CATEGORY_COLORS)],
-                        "texto": (cat["nombre"][:1] or "?").upper()}
+                if cat.get("icono"):
+                    return {"imagen": os.path.basename(cat["icono"]), "juego": True}
+                return category_letter_style(cat)
     return None
 
 
+def category_letter_style(cat):
+    """Circulo con la inicial de la categoria: para marcadores sin icono del juego."""
+    return {"forma": "circulo", "color": CATEGORY_COLORS[(cat["id"] - 1) % len(CATEGORY_COLORS)],
+            "texto": (cat["nombre"][:1] or "?").upper()}
+
+
 def _layer_points(key, capas, wm_id):
-    """(x, y, bajo_tierra, nombre) de cada posicion de la capa en ese mapamundi."""
+    """(x, y, bajo_tierra, nombre, estilo propio del punto o None) de cada posicion de la capa en ese mapamundi."""
     kind, _, ident = key.partition(":")
     wm = str(wm_id)
     if kind == "recurso":
         r = capas["recursos"][ident]
-        return [(p[0], p[1], len(p) > 2 and p[2] == 1, r["nombre"]) for p in r["posiciones"].get(wm, [])]
+        return [(p[0], p[1], len(p) > 2 and p[2] == 1, r["nombre"], None) for p in r["posiciones"].get(wm, [])]
     if kind == "pesca":
-        return [(p[0], p[1], len(p) > 2 and p[2] == 1, capas["pesca"]["nombre"])
+        return [(p[0], p[1], len(p) > 2 and p[2] == 1, capas["pesca"]["nombre"], None)
                 for p in capas["pesca"]["posiciones"].get(wm, [])]
     cat = next(c for c in capas["categorias"] if str(c["id"]) == ident)
-    return [(p[0], p[1], False, (p[2] if len(p) > 2 else "") or cat["nombre"]) for p in cat["marcadores"].get(wm, [])]
+    # cada marcador lleva el icono que tiene en el juego; sin el, la letra de la categoria
+    return [(p[0], p[1], False, (p[2] if len(p) > 2 else "") or cat["nombre"],
+             {"imagen": f"hint_{p[3]}.png", "juego": True} if len(p) > 3 and p[3] is not None else category_letter_style(cat))
+            for p in cat["marcadores"].get(wm, [])]
 
 
 def cell_entries(cfg, capas, wm_id):
@@ -423,11 +433,15 @@ def cell_entries(cfg, capas, wm_id):
         style = layer_style(key, capas, cfg.get("estilos_capas"))
         if style is None or key in hidden:
             continue
-        for x, y, under, nombre in _layer_points(key, capas, wm_id):
+        for x, y, under, nombre, own in _layer_points(key, capas, wm_id):
             here = cells.setdefault((x, y), [])
             same = next((e for e in here if e["clave"] == key), None)
             if same is None:   # un icono por casilla y capa
-                here.append({"estilo": style, "tamano": style.get("tamano"), "bajo_tierra": under, "nombre": nombre,
+                # el icono propio del punto se usa mientras la capa tenga su aspecto del juego (quiza con otro tamano)
+                st = style
+                if own and style.get("juego"):
+                    st = {**own, **{k: v for k, v in style.items() if k not in ("imagen", "juego")}} if own.get("juego")                         else dict(own)
+                here.append({"estilo": st, "tamano": style.get("tamano"), "bajo_tierra": under, "nombre": nombre,
                              "clave": key})
             else:
                 same["bajo_tierra"] = same["bajo_tierra"] and under   # la superficie manda

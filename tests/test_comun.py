@@ -375,3 +375,21 @@ def test_load_config_creates_it_from_the_example(tmp_path, monkeypatch):
     assert cfg["carpeta_juego"] == os.path.join("C:/LA", "Ankama", "Dofus-dofus3") and cfg["iconos"] == []
     assert json.loads((tmp_path / "iconos.json").read_text(encoding="utf-8")) == cfg
     assert not (tmp_path / "iconos.antes-de-migrar.json").exists()
+
+
+HINT_CAPAS = {"oficios": [], "recursos": {}, "pesca": None, "categorias": [
+    {"id": 4, "nombre": "Varios", "icono": "iconos_juego/hint_411.png",
+     "marcadores": {"1": [[0, 0, "Arena", 411], [1, 1, "Taller", 407], [2, 2, "Sin icono", None]]}}]}
+
+
+def test_category_uses_game_icons_per_marker():
+    assert C.default_layer_style("categoria:4", HINT_CAPAS) == {"imagen": "hint_411.png", "juego": True}
+    cfg = {"iconos": [], "capas": ["categoria:4"], "capas_ocultas": [], "estilos_capas": {}}
+    e = C.cell_entries(cfg, HINT_CAPAS, 1)
+    assert e[(0, 0)][0]["estilo"] == {"imagen": "hint_411.png", "juego": True}
+    assert e[(1, 1)][0]["estilo"] == {"imagen": "hint_407.png", "juego": True}
+    assert e[(2, 2)][0]["estilo"]["texto"] == "V"            # sin icono del juego: letra de la categoría
+    cfg["estilos_capas"] = {"categoria:4": {"juego": True, "tamano": 40}}
+    assert C.cell_entries(cfg, HINT_CAPAS, 1)[(1, 1)][0]["estilo"] == {"imagen": "hint_407.png", "juego": True, "tamano": 40}
+    cfg["estilos_capas"] = {"categoria:4": {"forma": "rombo", "color": "#fff", "texto": "X"}}
+    assert C.cell_entries(cfg, HINT_CAPAS, 1)[(1, 1)][0]["estilo"] == {"forma": "rombo", "color": "#fff", "texto": "X"}

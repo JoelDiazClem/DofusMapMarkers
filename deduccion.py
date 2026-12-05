@@ -9,6 +9,7 @@ SURE = 0.95             # precision y cobertura para confianza «alta» (o «pez
 VARIANT_MARGIN = 0.1    # una variante debe ganar al segundo candidato por este F1
 FISHING_ZONE_USES = 20
 FISH_GFX_HINT = (1018, 1021, 1839)   # graficos de agua de pesca vistos en la exploracion
+FAMILY_GAP = 10         # los graficos de un mismo tipo de sitio de pesca tienen ids seguidos
 
 
 def _pairs(gfx_subs, res_subs):
@@ -59,4 +60,23 @@ def asignar(gfx_subs, res_subs, job_of, fish_gfx_hint=FISH_GFX_HINT):
                 zone.add(g)
         elif prec >= SURE and f1 - second >= VARIANT_MARGIN and len(gfx_subs[g]) >= 2:
             assign[g] = (r, "variante")
+    zone |= _fishing_family(gfx_subs, res_subs, job_of, fish_job, assign, zone, by_gfx)
     return assign, zone, fish_job
+
+
+def _fishing_family(gfx_subs, res_subs, job_of, fish_job, assign, zone, by_gfx):
+    """Graficos poco frecuentes junto a graficos de pesca ya conocidos: con pocas apariciones la estadistica
+    no basta, pero si su mejor candidato es un pez (o solo salen donde hay peces) son la misma familia."""
+    known = zone | {g for g, (_, conf) in assign.items() if conf == "pez"}
+    fish_subs = set().union(*(s for r, s in res_subs.items() if job_of.get(r) == fish_job)) if fish_job else set()
+    found = set()
+    for g, subs in gfx_subs.items():
+        if g in assign or g in zone or not any(abs(g - k) <= FAMILY_GAP for k in known):
+            continue
+        if g in by_gfx:
+            _, prec, _, r = by_gfx[g][0]
+            if job_of[r] == fish_job and prec >= PRIMARY_PRECISION:
+                found.add(g)
+        elif sum(subs.values()) < MIN_USES and set(subs) <= fish_subs:
+            found.add(g)
+    return found

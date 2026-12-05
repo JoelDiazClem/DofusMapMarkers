@@ -75,6 +75,23 @@ def map_interactives(content, log=print):
     return maps
 
 
+def extract_hint_icons(content, gfx_ids, out_dir):
+    """Guarda hint_<gfx>.png (iconos de los marcadores del mapamundi) y devuelve los gfx que ha encontrado."""
+    os.makedirs(out_dir, exist_ok=True)
+    bundle = os.path.join(content, "..", "aa", "StandaloneWindows64", "uidarkstone_assets_all.bundle")
+    env = UnityPy.load(bundle)
+    found = set()
+    for path, obj in env.container.items():
+        m = re.search(r"/hints/(\d+)\.png$", path)
+        if not m or obj.type.name not in ("Sprite", "Texture2D") or int(m.group(1)) not in gfx_ids:
+            continue
+        obj.read().image.save(os.path.join(out_dir, f"hint_{m.group(1)}.png"))
+        found.add(int(m.group(1)))
+    env = None
+    gc.collect()
+    return found
+
+
 def extract_item_icons(content, icon_ids, out_dir):
     """Guarda <iconId>.png de cada icono pedido y devuelve los que ha encontrado."""
     os.makedirs(out_dir, exist_ok=True)

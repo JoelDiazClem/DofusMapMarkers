@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 
 import comun as C
 
-FORMATO = 1   # sube cuando cambia la forma de capas.json
+FORMATO = 2   # sube cuando cambia la forma de capas.json
 HASHED = ("Map/Data", "Data", "Picto/Items")
 SURFACE = 1   # mapamundi donde se pintan los mapas sin mapamundi (minas)
 
@@ -24,6 +24,8 @@ def firma(content):
             sig[folder] = f.read().strip()
     with open(os.path.join(content, "I18n", "es.bin"), "rb") as f:   # los textos no tienen catalogo
         sig["I18n/es.bin"] = hashlib.sha1(f.read()).hexdigest()
+    with open(os.path.join(content, "..", "aa", "catalog.hash"), encoding="utf-8") as f:   # iconos de marcadores
+        sig["aa"] = f.read().strip()
     return sig
 
 
@@ -41,8 +43,9 @@ def _add(points, info):
     points[key] = points.get(key, True) and under
 
 
-def construir(maps_info, interactives, assign, zone_gfx, jobs, items, job_of, hints, hint_cats, text):
-    """Contenido de capas.json a partir de los datos del juego ya leidos (sin firma)."""
+def construir(maps_info, interactives, assign, zone_gfx, jobs, items, job_of, hints, hint_cats, text, fish_job=None):
+    """Contenido de capas.json a partir de los datos del juego ya leidos (sin firma).
+    La zona de pesca reune todos los sitios de pesca, tambien aquellos cuyo pez se conoce."""
     res_points, zone_points = defaultdict(dict), {}
     for map_id, els in interactives.items():
         info = maps_info.get(map_id)
@@ -51,7 +54,7 @@ def construir(maps_info, interactives, assign, zone_gfx, jobs, items, job_of, hi
         for gfx, _cell in els:
             if gfx in assign:
                 _add(res_points[assign[gfx][0]], info)
-            elif gfx in zone_gfx:
+            if gfx in zone_gfx or assign.get(gfx, (None, None))[1] == "pez":
                 _add(zone_points, info)
 
     confidence = {}
@@ -73,13 +76,30 @@ def construir(maps_info, interactives, assign, zone_gfx, jobs, items, job_of, hi
 
     markers = defaultdict(lambda: defaultdict(list))
     for h in hints:
-        markers[h["categoryId"]][str(h["worldMapId"])].append([h["x"], h["y"], text(h["nameId"]) or ""])
-    categorias = [{"id": c["id"], "nombre": text(c["nameId"]) or str(c["id"]),
-                   "marcadores": {wm: pts for wm, pts in markers[c["id"]].items()}}
-                  for c in sorted(hint_cats, key=lambda c: c["id"]) if markers.get(c["id"])]
+        markers[h["categoryId"]][str(h["worldMapId"])].append([h["x"], h["y"], text(h["nameId"]) or "", h.get("gfx")])
+    categorias = []
+    for c in sorted(hint_cats, key=lambda c: c["id"]):
+        if not markers.get(c["id"]):
+            continue
+        gfx = Counter(p[3] for pts in markers[c["id"]].values() for p in pts if p[3] is not None)
+        categorias.append({"id": c["id"], "nombre": text(c["nameId"]) or str(c["id"]),
+                           # icono de la lista: el del juego mas usado en la categoria
+                           "icono": f"iconos_juego/hint_{gfx.most_common(1)[0][0]}.png" if gfx else None,
+                           "marcadores": {wm: pts for wm, pts in markers[c["id"]].items()}})
     return {"oficios": oficios, "recursos": recursos,
-            "pesca": {"nombre": "Zona de pesca", "posiciones": _positions(zone_points)},
+            "pesca": {"nombre": "Zona de pesca", "oficio": fish_job, "posiciones": _positions(zone_points)},
             "categorias": categorias}
+
+
+def _drop_missing_hint_icons(data, found):
+    """Los marcadores cuyo icono no esta en el juego se dibujan con la letra de su categoria."""
+    for cat in data["categorias"]:
+        for pts in cat["marcadores"].values():
+            for p in pts:
+                if p[3] not in found:
+                    p[3] = None
+        if cat["icono"] and int(cat["icono"].split("_")[-1].split(".")[0]) not in found:
+            cat["icono"] = None
 
 
 def _generar(root, content, log):
@@ -102,14 +122,16 @@ def _generar(root, content, log):
         if info:
             for gfx, _cell in els:
                 gfx_subs[gfx][info["subAreaId"]] += 1
-    assign, zone, _fish_job = deduccion.asignar(gfx_subs, res_subs, job_of)
+    assign, zone, fish_job = deduccion.asignar(gfx_subs, res_subs, job_of)
     data = construir(maps_info, interactives, assign, zone, juego.data_refs(content, "jobs"), items, job_of,
-                     juego.data_refs(content, "hints"), juego.data_refs(content, "hintcategories"), text)
+                     juego.data_refs(content, "hints"), juego.data_refs(content, "hintcategories"), text, fish_job)
     icons_dir = _paths(root)[1]
     wanted = {items[int(r)]["iconId"] for r in data["recursos"]}
     missing = wanted - juego.extract_item_icons(content, wanted, icons_dir)
     if missing:
         log(f"  Aviso: no encuentro {len(missing)} iconos de recursos; esos recursos no se pintarán.")
+    hint_gfx = {p[3] for c in data["categorias"] for pts in c["marcadores"].values() for p in pts if p[3] is not None}
+    _drop_missing_hint_icons(data, juego.extract_hint_icons(content, hint_gfx, icons_dir))
     log(f"  {len(data['recursos'])} recursos y {len(data['categorias'])} categorías de marcadores listos.")
     return data
 

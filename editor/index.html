@@ -227,10 +227,17 @@ function pyRound(v) { const r = Math.round(v); return (Math.abs(v % 1) === 0.5 &
 const capaOf = key => { const [kind, id] = key.split(":"); return { kind, id }; };
 function layerPoints(key) {
   const c = L.capas, { kind, id } = capaOf(key);
-  if (kind === "recurso") { const r = c.recursos[id]; return (r.posiciones[wmId] || []).map(p => [p[0], p[1], p[2] === 1, r.nombre]); }
-  if (kind === "pesca") return (c.pesca.posiciones[wmId] || []).map(p => [p[0], p[1], p[2] === 1, c.pesca.nombre]);
+  if (kind === "recurso") { const r = c.recursos[id]; return (r.posiciones[wmId] || []).map(p => [p[0], p[1], p[2] === 1, r.nombre, null]); }
+  if (kind === "pesca") return (c.pesca.posiciones[wmId] || []).map(p => [p[0], p[1], p[2] === 1, c.pesca.nombre, null]);
   const cat = c.categorias.find(x => String(x.id) === id);
-  return (cat.marcadores[wmId] || []).map(p => [p[0], p[1], false, p[2] || cat.nombre]);
+  // como comun._layer_points: cada marcador con el icono que tiene en el juego, o la letra de la categoría
+  return (cat.marcadores[wmId] || []).map(p => [p[0], p[1], false, p[2] || cat.nombre,
+    p[3] != null ? { imagen: `hint_${p[3]}.png`, juego: true } : categoryLetterStyle(cat)]);
+}
+function categoryLetterStyle(cat) {   // como comun.category_letter_style
+  const COLORS = ["#e8302a", "#3a8ee8", "#f2c230", "#2fae5a", "#9b59d0", "#f08a24",
+                  "#1fb5b0", "#e04f9a", "#8c6a3f", "#7f8c8d", "#b8d335", "#3d4fd6"];
+  return { forma: "circulo", color: COLORS[(cat.id - 1) % COLORS.length], texto: (cat.nombre[0] || "?").toUpperCase() };
 }
 // Igual que comun.layer_style: el aspecto elegido en estilos_capas o el de por defecto.
 function layerStyle(key) {
@@ -254,9 +261,14 @@ function cellEntries() {
   const hidden = new Set(D.config.capas_ocultas);
   for (const key of D.config.capas) {
     const st = layerStyle(key); if (!st || hidden.has(key)) continue;
-    for (const [x, y, bajo, nombre] of layerPoints(key)) {
+    for (const [x, y, bajo, nombre, own] of layerPoints(key)) {
       const here = entries.get(x + "," + y) || [], same = here.find(e => e.clave === key);
-      if (!same) add(x, y, { estilo: st, tamano: st.tamano || null, bajo, nombre, clave: key });
+      let est = st;
+      if (own && st.juego) {
+        const rest = Object.fromEntries(Object.entries(st).filter(([k]) => k !== "imagen" && k !== "juego"));
+        est = own.juego ? { ...own, ...rest } : { ...own };
+      }
+      if (!same) add(x, y, { estilo: est, tamano: st.tamano || null, bajo, nombre, clave: key });
       else { same.bajo = same.bajo && bajo; if (!same.nombre.split(" · ").includes(nombre)) same.nombre += " · " + nombre; }
     }
   }
@@ -626,20 +638,24 @@ function renderCapas() {
   const group = (gid, title, count, body) => `<details data-grupo="${gid}" ${openGroups.has(gid) ? "open" : ""}>
     <summary>${esc(title)} <span class="muted">${count}</span></summary>${body}</details>`;
   let h = `<h2>Capas del juego</h2><p class="muted">Lo que marques se ve en el mapa y se pinta en el juego al pulsar «Aplicar al juego».</p>`;
+  const pescaAqui = o => L.estilos.pesca && c.pesca.oficio === o.id;   // la zona de pesca va con el pescador
+  const jobKeys = o => o.recursos.map(r => "recurso:" + r).filter(k => L.estilos[k] && !hidden.has(k))
+                        .concat(pescaAqui(o) ? ["pesca"] : []);
   for (const o of c.oficios) {
-    const keys = o.recursos.map(r => "recurso:" + r).filter(k => L.estilos[k] && !hidden.has(k));
+    const keys = jobKeys(o);
     if (!keys.length) continue;
     const n = keys.filter(k => active.has(k)).length;
     let body = `<div class="capline"><label class="row" for="of-${o.id}"><input type="checkbox" id="of-${o.id}" data-oficio="${o.id}" ${n === keys.length ? "checked" : ""}>
       <span class="n">Todos los recursos de ${esc(o.nombre)}</span></label></div>`;
-    body += keys.map(k => {
+    if (pescaAqui(o)) body += capaRow("pesca", c.pesca.nombre);
+    body += keys.filter(k => k !== "pesca").map(k => {
       const r = c.recursos[capaOf(k).id];
       return capaRow(k, r.nombre, r.confianza === "media" ? `<span class="tag">por confirmar</span>
         <button type="button" data-ocultar="${esc(k)}" aria-label="Ocultar ${esc(r.nombre)}">Ocultar</button>` : "");
     }).join("");
     h += group("oficio-" + o.id, o.nombre, `${n}/${keys.length}`, body);
   }
-  if (L.estilos.pesca) h += group("pesca", "Pesca", active.has("pesca") ? "1/1" : "0/1", capaRow("pesca", c.pesca.nombre));
+  if (L.estilos.pesca && !c.oficios.some(pescaAqui)) h += group("pesca", "Pesca", active.has("pesca") ? "1/1" : "0/1", capaRow("pesca", c.pesca.nombre));
   const cats = c.categorias.filter(x => L.estilos["categoria:" + x.id]);
   h += group("marcadores", "Marcadores del mapa", `${cats.filter(x => active.has("categoria:" + x.id)).length}/${cats.length}`,
     cats.map(x => capaRow("categoria:" + x.id, x.nombre)).join(""));
@@ -651,7 +667,7 @@ function renderCapas() {
 
   for (const o of c.oficios) {   // casilla de oficio a medias: estado mixto
     const box = $("of-" + o.id); if (!box) continue;
-    const keys = o.recursos.map(r => "recurso:" + r).filter(k => L.estilos[k] && !hidden.has(k)), n = keys.filter(k => active.has(k)).length;
+    const keys = jobKeys(o), n = keys.filter(k => active.has(k)).length;
     box.indeterminate = n > 0 && n < keys.length;
     box.onchange = () => {
       D.config.capas = box.checked ? D.config.capas.concat(keys.filter(k => !active.has(k)))
